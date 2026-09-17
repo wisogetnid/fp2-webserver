@@ -1,0 +1,7 @@
+[tools]
+node = "lts"
+npm = "latest"
+
+[tasks."skills:add"]
+description = "Download agent skills using addyosmani/agent-skills"
+run = "npx skills add addyosmani/agent-skills"
