@@ -343,6 +343,41 @@ file itself:
   pmbootstrap-in-CI blocker" and changes the decision-rule outcome; if it
   doesn't, it confirms the local failure was Stage 0's own ceiling as suspected.
 
-**This workflow is unverified** — treat every one of its steps as a hypothesis
-until it's actually been run. Update this section with real results (or
-failures) once it's pushed and dispatched.
+### First real run (run 96041526819): Stage 1 passed, Stage 2 failed on a bug in our own script — not on pmbootstrap
+
+**Stage 1 passed outright**, and gave real data:
+- `pmbootstrap --version` printed `3.11.1` — matches the pin exactly.
+- Disk baseline: **14G available of 72G total (82% used)** on a stock
+  `ubuntu-latest` runner before any pmbootstrap activity — matches the
+  original doc's estimate ("roughly 14 GB free") almost exactly.
+- `binfmt_misc` is present but with no `arm`/`qemu` handler pre-registered
+  (only `llvm-*` and `python3.12` entries) — consistent with Stage 0's finding
+  that pmbootstrap registers qemu binfmt itself; Stage 3 is the real test of
+  whether that self-registration also works here.
+
+**Stage 2 failed**, but the failure is a bug in `ci/pmbootstrap-init-answers.py`,
+not a finding about pmbootstrap:
+
+```
+FileNotFoundError: [Errno 2] No such file or directory: '/home/builder'
+```
+
+The driver hardcoded `cwd="/home/builder"` for `pexpect.spawn(...)`, copied
+from Stage 0's local container where the user was named `builder`. GitHub's
+`ubuntu-latest` runner uses a user named `runner` (home `/home/runner`), so the
+`chdir` failed before pmbootstrap even started — the wizard itself was never
+exercised on the real runner. **This is exactly the kind of environment-coupling
+bug that local container testing can hide**: the local Stage 0 checks
+(including the later re-verification "in a fresh throwaway container") all
+happened to reuse the same `builder` username, so the hardcoded path never got
+exercised against a different one until the real runner did.
+
+Fixed: `cwd=os.path.expanduser("~")` instead of a hardcoded path. Re-verified
+locally by reproducing the exact failure condition — a fresh container with a
+user literally named `runner` — and `ci/stage2-init.sh` now passes there too
+(`device=fairphone-fp2 ui=none`, exit 0). **Not yet re-verified on the actual
+runner** — that's the next dispatch.
+
+This doesn't change Unknown 2's resolution (the wizard-answering approach is
+still verified correct from Stage 0's original run); it only means Stage 2's
+real-CI confirmation is still pending a re-run with the fix.

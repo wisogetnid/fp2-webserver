@@ -14,6 +14,7 @@ position, and accepts pmbootstrap's own default for everything except the
 values this project needs to pin.
 """
 
+import os
 import sys
 
 import pexpect
@@ -44,7 +45,7 @@ def main() -> int:
         ["init", "--shallow-initial-clone"],
         encoding="utf-8",
         timeout=900,  # the pmaports clone step can be slow
-        cwd="/home/builder",
+        cwd=os.path.expanduser("~"),
     )
     child.logfile_read = sys.stdout
 

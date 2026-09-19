@@ -100,24 +100,29 @@ space. No init, no install — just prove it installs and runs at all on a stock
 runner, and get the real disk baseline for unknown 6.
 
 **Acceptance criteria:**
-- [ ] A `git push` (or `workflow_dispatch`) triggers the workflow with no human
-      input during the run
-- [ ] The job log shows the pinned version string from `pmbootstrap --version`
-- [ ] The job log shows free disk space (e.g. `df -h`) before any build activity
+- [x] A `git push` (or `workflow_dispatch`) triggers the workflow with no human
+      input during the run — run 96041526819, dispatched manually
+- [x] The job log shows the pinned version string from `pmbootstrap --version`
+      — printed `3.11.1`, matches the pin exactly
+- [x] The job log shows free disk space (e.g. `df -h`) before any build activity
+      — 14G available of 72G (82% used), matching the doc's original estimate
 
 **Verification:**
-- [ ] Manual check: inspect the Actions run log directly (not just "job went
+- [x] Manual check: inspect the Actions run log directly (not just "job went
       green") to confirm the version matches Task 1's pinned version exactly
+      — confirmed from the downloaded log archive
 
 **Dependencies:** Task 1
 
 **Files likely touched:**
-- `ci/stage1-smoke.sh` + `ci/lib/setup.sh` — written, syntax-checked, not yet
-  run on a real Linux host or in the workflow
+- `ci/stage1-smoke.sh` + `ci/lib/setup.sh` — run for real on `ubuntu-latest`,
+  passed
 - `.github/workflows/pmbootstrap-experiment.yml` — `stage1-smoke` job just
   calls the script above
 
 **Estimated scope:** XS
+
+**PASSED for real (run 96041526819).**
 
 ---
 
@@ -130,25 +135,37 @@ locally.
 
 **Acceptance criteria:**
 - [ ] The workflow run completes `pmbootstrap init` with no human input and no
-      hung/timed-out step waiting on stdin
+      hung/timed-out step waiting on stdin — **failed in run 96041526819**, but
+      on a bug in our own driver script, not on pmbootstrap: hardcoded
+      `cwd="/home/builder"` doesn't exist on the runner (user is `runner`, home
+      `/home/runner`). Fixed (`os.path.expanduser("~")`) and re-verified
+      locally against a container with a user literally named `runner`. Not
+      yet re-run on the actual workflow — that's the next dispatch.
 - [ ] The resulting config (device, UI) is verified in the log, e.g. via
-      `pmbootstrap config` or equivalent introspection
-- [ ] This step's failure mode (if it fails) is captured verbatim in
+      `pmbootstrap config` or equivalent introspection — blocked by the above,
+      pending re-run
+- [x] This step's failure mode (if it fails) is captured verbatim in
       `docs/experiments/01-pmbootstrap-in-ci.md` Results — this is the doc's
       named "single most likely blocker," so a failure here is expected to be
       diagnostic, not surprising
+      — done, and the diagnosis is "our script's bug," not "pmbootstrap's
+      wizard," which is itself a useful, recorded distinction
 
 **Verification:**
 - [ ] Manual check: Actions run log for the `init` step, confirmed against the
-      Stage 0 invocation from Task 2
+      Stage 0 invocation from Task 2 — pending the re-run with the fix
 
 **Dependencies:** Task 2, Task 3
 
 **Files likely touched:**
-- `ci/stage2-init.sh` + `ci/lib/init.sh` — written, and re-verified end-to-end
-  in a fresh throwaway container (not the Stage 0 dev container): reached
-  `device=fairphone-fp2 ui=none` again. Not yet run on a real (non-nested-
-  virtualization) Linux host or in the actual workflow.
+- `ci/pmbootstrap-init-answers.py` — fixed the hardcoded `cwd`
+- `ci/stage2-init.sh` + `ci/lib/init.sh` — re-verified end-to-end locally
+  against a `runner`-named user (matching the real failure), not yet re-run in
+  the actual workflow
+
+**Gate reminder:** run 96041526819 stopped here per the "stop at first failing
+stage" rule — Stage 3/4 were not (and should not be) attempted until Stage 2
+passes for real with the fix.
 - `.github/workflows/pmbootstrap-experiment.yml` — `stage2-init` job just calls
   the script above
 
