@@ -1,29 +1,29 @@
 # Experiment 01 (docs/experiments/01-pmbootstrap-in-ci.md): can pmbootstrap run
 # fully non-interactively in GitHub Actions?
 #
-# Authored and reasoned about from Stage 0's local (colima/Docker on macOS)
-# findings, but NOT yet run on a real `ubuntu-latest` runner - that is the whole
-# point of this workflow. In particular, Stage 4 is expected to hit the same
-# `/dev/loop0p2` loop-device-partition failure Stage 0 hit locally, or to sail
-# straight past it - either result is real, useful information (see the
-# experiment doc's "Unknown 4/5" section for why that failure looks specific to
-# colima's nested virtualization rather than to pmbootstrap or to CI).
+# Each job just checks out and runs one of the ci/stage*.sh scripts - the same
+# scripts you can run directly on any real (non-nested-virtualization) Linux
+# host to get the same answer without GitHub Actions at all. That split exists
+# because Stage 0 (local, via colima on macOS) already hit a wall specific to
+# nested virtualization - see Unknown 4/5 in the experiment doc - so what's
+# actually unverified here is runner-specific behavior, not the commands
+# themselves.
 #
 # Deliberately `workflow_dispatch`-only (no push trigger): this spends real
 # Actions minutes and the experiment's own time box says to stop and reassess
 # after a Stage 2 failure, not to let it fire automatically on every push.
 #
-# Each job repeats the full setup rather than sharing state via cache/artifacts
-# between jobs - deliberate, so a stage fails informatively on its own rather
-# than inheriting a previous job's leftover state. Revisit if/when this graduates
-# from a throwaway spike into the real build workflow.
+# Each job repeats the full setup (inside its script) rather than sharing state
+# via cache/artifacts between jobs - deliberate, so a stage fails informatively
+# on its own rather than inheriting a previous job's leftover state. Revisit if
+# this graduates from a throwaway spike into the real build workflow.
 name: pmbootstrap experiment 01
 
 on:
   workflow_dispatch: {}
 
 env:
-  PMBOOTSTRAP_VERSION: "3.11.1" # keep in sync with docs/experiments/01-pmbootstrap-in-ci.md
+  PMBOOTSTRAP_VERSION: "3.11.1" # keep in sync with docs/experiments/01-pmbootstrap-in-ci.md and ci/lib/setup.sh
   DEVICE: fairphone-fp2
   UI: none
 
@@ -33,45 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install pmbootstrap's system dependencies
-        # Exact list pmbootstrap 3.11.1 needs, found via its own
-        # `require_programs()` check - see Dockerfile.pmbootstrap-dev, which is
-        # the source of truth this list is kept in sync with.
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            git ca-certificates sudo procps kpartx util-linux e2fsprogs \
-            dosfstools parted rsync ccache tar unzip findutils gawk file \
-            xz-utils zstd openssl
-
-      - name: Install pinned pmbootstrap
-        run: |
-          git clone --quiet --branch "${PMBOOTSTRAP_VERSION}" --depth 1 \
-            https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git \
-            "$HOME/pmbootstrap"
-          pip install --quiet --user -e "$HOME/pmbootstrap"
-          pip install --quiet --user pexpect
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: pmbootstrap --version
-        run: pmbootstrap --version
-
-      - name: Disk space baseline (unknown 6)
-        run: df -h
-
-      - name: binfmt_misc availability (informational)
-        # Stage 0 found pmbootstrap registers qemu binfmt itself (no
-        # docker/setup-qemu-action-equivalent step was needed in a --privileged
-        # container). This just confirms the kernel feature exists here too,
-        # before Stage 3 relies on it - not a pass/fail gate by itself.
-        run: |
-          if [ -d /proc/sys/fs/binfmt_misc ]; then
-            echo "binfmt_misc present"
-            ls /proc/sys/fs/binfmt_misc || true
-          else
-            echo "binfmt_misc NOT present - Stage 3 will likely need an explicit setup step"
-          fi
+      - run: bash ci/stage1-smoke.sh
 
   stage2-init:
     name: "Stage 2 - non-interactive init"
@@ -79,40 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install pmbootstrap's system dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            git ca-certificates sudo procps kpartx util-linux e2fsprogs \
-            dosfstools parted rsync ccache tar unzip findutils gawk file \
-            xz-utils zstd openssl
-
-      - name: Install pinned pmbootstrap
-        run: |
-          git clone --quiet --branch "${PMBOOTSTRAP_VERSION}" --depth 1 \
-            https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git \
-            "$HOME/pmbootstrap"
-          pip install --quiet --user -e "$HOME/pmbootstrap"
-          pip install --quiet --user pexpect
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Non-interactive init (the doc's "single most likely blocker")
-        # No CLI flag and no -y makes this work - see Unknown 2 in the
-        # experiment doc for why. This script matches prompts by text, not
-        # position, and is the same one verified locally in Stage 0.
-        run: python3 ci/pmbootstrap-init-answers.py
-
-      - name: Verify the resulting config, not just the exit code
-        # Stage 0 caught a driver bug that exited 0 while silently configuring
-        # the wrong device (qemu-amd64) - always check the actual values.
-        run: |
-          set -e
-          device="$(pmbootstrap config device)"
-          ui="$(pmbootstrap config ui)"
-          echo "device=$device ui=$ui"
-          [ "$device" = "$DEVICE" ]
-          [ "$ui" = "$UI" ]
+      - run: bash ci/stage2-init.sh
 
   stage3-build:
     name: "Stage 3 - trivial armv7 package build"
@@ -121,42 +50,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install pmbootstrap's system dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            git ca-certificates sudo procps kpartx util-linux e2fsprogs \
-            dosfstools parted rsync ccache tar unzip findutils gawk file \
-            xz-utils zstd openssl
-
-      - name: Install pinned pmbootstrap
-        run: |
-          git clone --quiet --branch "${PMBOOTSTRAP_VERSION}" --depth 1 \
-            https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git \
-            "$HOME/pmbootstrap"
-          pip install --quiet --user -e "$HOME/pmbootstrap"
-          pip install --quiet --user pexpect
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Non-interactive init
-        run: python3 ci/pmbootstrap-init-answers.py
-
-      # Uncomment if pmbootstrap's own qemu-binfmt registration turns out not
-      # to work unmodified on this runner (it did in Stage 0's --privileged
-      # container, but that container likely inherited binfmt setup from
-      # colima/Docker Desktop rather than registering it from nothing):
+      # Uncomment if Stage 1's binfmt_misc check came back empty, or Stage 3
+      # otherwise fails on a binfmt/qemu-related error (it did not need this
+      # locally - see ci/stage3-build.sh's comment and Unknown 5 in the doc):
       # - uses: docker/setup-qemu-action@v3
       #   with:
       #     platforms: arm
 
-      - name: "Build hello-world for armv7 (not fp2-server - isolates the toolchain from APKBUILD correctness)"
-        # main/hello-world in pmaports is maintained by postmarketOS itself
-        # "to be built in the testsuite" - exactly this stage's purpose.
-        # Locally (Stage 0) this took ~29s using real cross-compilation
-        # (crossdirect/gcc-armv7), not slow QEMU emulation - worth confirming
-        # that holds here too, since it directly affects unknown 7 (cost).
-        run: |
-          time pmbootstrap build --arch=armv7 --force hello-world
+      - run: bash ci/stage3-build.sh
 
   stage4-full-install:
     name: "Stage 4 - full image build, export, artifact upload"
@@ -165,50 +66,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install pmbootstrap's system dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            git ca-certificates sudo procps kpartx util-linux e2fsprogs \
-            dosfstools parted rsync ccache tar unzip findutils gawk file \
-            xz-utils zstd openssl
-
-      - name: Install pinned pmbootstrap
-        run: |
-          git clone --quiet --branch "${PMBOOTSTRAP_VERSION}" --depth 1 \
-            https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git \
-            "$HOME/pmbootstrap"
-          pip install --quiet --user -e "$HOME/pmbootstrap"
-          pip install --quiet --user pexpect
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Non-interactive init
-        run: python3 ci/pmbootstrap-init-answers.py
-
-      - name: Enable SSH key injection
-        # Throwaway key, purely to prove the non-interactive path end to end -
-        # see the experiment doc's Unknown 3. The real MVP build must use a
-        # real key (e.g. from a repository secret), never a generated one.
-        run: |
-          mkdir -p "$HOME/.ssh"
-          ssh-keygen -t ed25519 -N "" -f "$HOME/.ssh/id_ed25519" -C "pmbootstrap-experiment" -q
-          pmbootstrap config ssh_keys True
-
-      - name: Disk space before install
-        run: df -h
-
       - name: "Non-interactive install (expected loop-device risk area - see Unknown 4/5)"
-        run: pmbootstrap install --password "throwaway-experiment-pw"
-
-      - name: Disk space after install (unknown 6)
-        if: always()
-        run: df -h
-
-      - name: Export image
-        # export_folder defaults to /tmp/postmarketOS-export; pointed inside
-        # the workspace instead so upload-artifact's relative path below can
-        # find it.
-        run: pmbootstrap export "$GITHUB_WORKSPACE/export"
+        run: bash ci/stage4-install.sh "$GITHUB_WORKSPACE/export"
 
       - name: Upload image artifact
         uses: actions/upload-artifact@v4
