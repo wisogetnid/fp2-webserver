@@ -1,0 +1,248 @@
+# Todo: Experiment 01 — `pmbootstrap` in CI
+
+Source: `docs/experiments/01-pmbootstrap-in-ci.md`. Read that file's "Known
+unknowns," "Decision rule," and "Time box" sections before starting — the tasks
+below implement its staged plan, they don't replace it.
+
+**Hard rule inherited from the source doc: stop at the first failing stage.** Do
+not start the next task if the current one's acceptance criteria aren't met —
+go to Task 7 and apply the decision rule instead.
+
+---
+
+## Task 1: Pin the `pmbootstrap` version and record it
+
+**Description:** Choose and record one exact `pmbootstrap` version (not "latest")
+so every later stage is reproducible and the config-format question (v2 vs v3
+config file) has one fixed answer instead of shifting underfoot.
+
+**Acceptance criteria:**
+- [ ] An exact `pmbootstrap` version/tag/commit is chosen and written down
+- [ ] `pmbootstrap --help` (or `init --help` / `install --help`) has been read for
+      that exact version — not assumed from memory or from a different version's
+      docs
+
+**Verification:**
+- [ ] Manual check: the version string appears in
+      `docs/experiments/01-pmbootstrap-in-ci.md` under Results, alongside how it
+      was installed (pip package, git clone + tag, distro package)
+
+**Dependencies:** None
+
+**Files likely touched:**
+- `docs/experiments/01-pmbootstrap-in-ci.md`
+
+**Estimated scope:** XS
+
+---
+
+## Task 2: Stage 0 — non-interactive `init`/`install` in a local container
+
+**Description:** On the Mac, run the pinned `pmbootstrap` inside a privileged
+Linux container (Docker Desktop or Colima) and find a config file and/or flag
+combination that gets through `pmbootstrap init` and `pmbootstrap install`
+without any prompt blocking, for device `fairphone-fp2`, UI `none`. This resolves
+unknowns 1–3 and partially 4 before any CI minutes are spent.
+
+**Acceptance criteria:**
+- [ ] `pmbootstrap init` completes non-interactively (config file, `-y`/`--yes`
+      flag, or piped answers — whichever actually works for the pinned version)
+      with device `fairphone-fp2` and UI `none`
+- [ ] `pmbootstrap install` completes non-interactively, with the flags used for
+      user/password/SSH-key handling identified and confirmed to cover every
+      prompt the wizard would otherwise show
+- [ ] The exact invocation (config file contents + command line) is captured
+      somewhere durable, not just left in shell history
+
+**Verification:**
+- [ ] Manual check: re-running the captured invocation from a clean container
+      reproduces the same non-interactive success (no leftover state making it
+      look non-interactive when it isn't)
+
+**Dependencies:** Task 1
+
+**Files likely touched:**
+- `docs/experiments/01-pmbootstrap-in-ci.md` (Results section)
+- A committed config/recipe if kept as the contingency path (see Open Questions
+  in `tasks/plan.md`) — e.g. `ci/pmbootstrap.cfg` and/or
+  `Dockerfile.pmbootstrap-dev`
+
+**Estimated scope:** S (exploratory; expect several throwaway attempts inside
+the container before one works — that iteration is the point of doing this
+locally)
+
+---
+
+## Task 3: Stage 1 — runner smoke test workflow
+
+**Description:** Minimal GitHub Actions workflow on `ubuntu-latest` that installs
+the pinned `pmbootstrap`, runs `pmbootstrap --version`, and prints available disk
+space. No init, no install — just prove it installs and runs at all on a stock
+runner, and get the real disk baseline for unknown 6.
+
+**Acceptance criteria:**
+- [ ] A `git push` (or `workflow_dispatch`) triggers the workflow with no human
+      input during the run
+- [ ] The job log shows the pinned version string from `pmbootstrap --version`
+- [ ] The job log shows free disk space (e.g. `df -h`) before any build activity
+
+**Verification:**
+- [ ] Manual check: inspect the Actions run log directly (not just "job went
+      green") to confirm the version matches Task 1's pinned version exactly
+
+**Dependencies:** Task 1
+
+**Files likely touched:**
+- `.github/workflows/pmbootstrap-experiment.yml`
+
+**Estimated scope:** XS
+
+---
+
+## Task 4: Stage 2 — non-interactive `init` in CI
+
+**Description:** Extend the Stage 1 workflow with the config approach found in
+Task 2. The job must reach a completed `pmbootstrap init` with device set to
+`fairphone-fp2`, UI set to `none`, and no prompt blocking — inside CI, not just
+locally.
+
+**Acceptance criteria:**
+- [ ] The workflow run completes `pmbootstrap init` with no human input and no
+      hung/timed-out step waiting on stdin
+- [ ] The resulting config (device, UI) is verified in the log, e.g. via
+      `pmbootstrap config` or equivalent introspection
+- [ ] This step's failure mode (if it fails) is captured verbatim in
+      `docs/experiments/01-pmbootstrap-in-ci.md` Results — this is the doc's
+      named "single most likely blocker," so a failure here is expected to be
+      diagnostic, not surprising
+
+**Verification:**
+- [ ] Manual check: Actions run log for the `init` step, confirmed against the
+      Stage 0 invocation from Task 2
+
+**Dependencies:** Task 2, Task 3
+
+**Files likely touched:**
+- `.github/workflows/pmbootstrap-experiment.yml`
+- Config file committed alongside it (path matches whatever Task 2 landed on)
+
+**Estimated scope:** S
+
+**Gate:** If this fails, stop — go to Task 7. Per the source doc, do not attempt
+Task 5.
+
+---
+
+## Task 5: Stage 3 — trivial armv7 package build in CI
+
+**Description:** Build one throwaway armv7 package (an aport with a single file
+is enough) in the same workflow, to isolate the toolchain/emulation question from
+any `fp2-server` `APKBUILD` correctness question. This proves unknowns 4 (root/
+namespaces) and 5 (`binfmt_misc` + `qemu-user-static`), and gives a first read on
+build speed.
+
+**Acceptance criteria:**
+- [ ] A minimal test aport (not `fp2-server`) is added and builds successfully
+      for `armv7` in the workflow
+- [ ] If `binfmt_misc`/`qemu-user-static` setup is required, the workflow step
+      that performs it (e.g. `docker/setup-qemu-action`) is explicit and its
+      necessity is confirmed (removing it should reproducibly break the build,
+      or its absence is confirmed unnecessary)
+- [ ] Build wall-clock time for this trivial package is recorded
+
+**Verification:**
+- [ ] Manual check: Actions run log shows the armv7 package build succeeding;
+      re-run once to confirm it isn't flaky
+
+**Dependencies:** Task 4
+
+**Files likely touched:**
+- `.github/workflows/pmbootstrap-experiment.yml`
+- A throwaway aport directory, e.g. `aports/testing/hello-armv7/APKBUILD`
+
+**Estimated scope:** S
+
+**Gate:** If this fails, stop — go to Task 7.
+
+---
+
+## Task 6: Stage 4 — full image build, export, and artifact upload
+
+**Description:** Run `pmbootstrap install` + `pmbootstrap export`, then upload
+the resulting image with `actions/upload-artifact`. This is the pass criterion
+for the whole experiment, and it resolves unknowns 3, 6, and 7 (SSH/password
+flags, real disk usage, real wall-clock and cost).
+
+**Acceptance criteria:**
+- [ ] The workflow produces a downloadable image artifact for `fairphone-fp2`
+      with no human input at any point in the run
+- [ ] The `upload-artifact` step (or repo-level setting) makes the artifact
+      **private** — this is a hard requirement per the source doc since the
+      image will contain the Wi-Fi PSK, not a nice-to-have
+- [ ] Peak disk usage during the run is recorded (and compared against the
+      Task 3 baseline)
+- [ ] Total wall-clock time for the full build is recorded
+- [ ] If a private repo is confirmed (see Open Questions in `tasks/plan.md`),
+      Actions minutes consumed by this run are noted against the free monthly
+      allowance
+
+**Verification:**
+- [ ] Manual check: download the artifact from a run and confirm it is a valid,
+      non-empty image file
+- [ ] Manual check: confirm from the repo/artifact settings (not assumed) that
+      the artifact is not publicly downloadable
+
+**Dependencies:** Task 5
+
+**Files likely touched:**
+- `.github/workflows/pmbootstrap-experiment.yml`
+
+**Estimated scope:** S
+
+**Gate:** Whether this passes, partially fails (disk/time only), or fails
+outright, the outcome routes into Task 7 either way.
+
+---
+
+## Task 7: Record the outcome and apply the decision rule
+
+**Description:** Whatever stage the plan stopped at (pass or fail), write the
+result into the experiment doc's Results section and apply the Decision Rule
+table verbatim — do not paraphrase or soften a failing outcome into "mostly
+works." Update the corresponding assumption checkbox in
+`docs/ideas/fp2-appliance.md`.
+
+**Acceptance criteria:**
+- [ ] `docs/experiments/01-pmbootstrap-in-ci.md` Results section contains: the
+      pinned `pmbootstrap` version, the exact working invocation (or the exact
+      failing command/error if a stage failed), wall-clock time per stage
+      reached, and peak disk usage
+- [ ] The outcome is matched to exactly one row of the Decision Rule table in
+      that doc, and the resulting action is stated explicitly (implement MVP /
+      split CI+local / containerised fallback / reconsider approach)
+- [ ] `docs/ideas/fp2-appliance.md`'s "`pmbootstrap` can run fully
+      non-interactively in GitHub Actions" checkbox is checked, or left
+      unchecked with a note pointing at the fallback actually taken
+- [ ] `docs/experiments/01-pmbootstrap-in-ci.md` **Status** field at the top is
+      updated from "not started" to the actual outcome
+
+**Verification:**
+- [ ] Manual check: read the completed Results section back against the actual
+      Actions run logs/artifacts — it should be reconstructable by someone who
+      wasn't in the session
+
+**Dependencies:** Task 3, 4, 5, or 6 — whichever was the last one attempted
+
+**Files likely touched:**
+- `docs/experiments/01-pmbootstrap-in-ci.md`
+- `docs/ideas/fp2-appliance.md`
+
+**Estimated scope:** XS
+
+---
+
+## Checkpoint: Complete
+- [ ] Every task above reached either "done" or an explicit stop-and-decide
+- [ ] The decision rule outcome is recorded, not just implied by where work
+      stopped
+- [ ] Human has reviewed the outcome before any MVP implementation work starts
