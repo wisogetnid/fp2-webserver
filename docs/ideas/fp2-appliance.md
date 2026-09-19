@@ -39,9 +39,16 @@ plain SSH: no ARM binary to source, no packaging risk on armv7.
 
 ## Key Assumptions to Validate
 
-- [ ] **`pmbootstrap` can run fully non-interactively in GitHub Actions** — write a
+- [x] **`pmbootstrap` can run fully non-interactively in GitHub Actions** — write a
       throwaway workflow that builds *any* package before building the real one. If
       this fails, the whole direction changes. Test this first.
+      **Validated 2026-09-19: Experiment 01 passed all four stages for real on
+      GitHub Actions** (run
+      [35466878642](https://github.com/wisogetnid/fp2-webserver/actions/runs/35466878642)),
+      including a full `install` + `export` + artifact upload for
+      `fairphone-fp2`, in under 5 minutes of wall-clock time with no disk
+      pressure. See `docs/experiments/01-pmbootstrap-in-ci.md` for the full
+      writeup and the `pexpect`-based `init` driver the wizard required.
 - [ ] **A baked key + `UI=none` yields a reachable box with zero physical
       interaction** — flash, then SSH in without ever looking at the screen. This is
       the assumption that dissolves the current blocker.
@@ -61,6 +68,14 @@ plain SSH: no ARM binary to source, no packaging risk on armv7.
 
 - GitHub Actions workflow producing an armv7 image as a **private** artifact
   (90-day default retention is acceptable).
+- **No secret (Wi-Fi PSK, the real SSH public key) is ever committed to the
+  repo**, regardless of the repo's current visibility — the repo may go public
+  later, and git history doesn't forget. Both are injected at build time from
+  GitHub Actions repository secrets (e.g. `secrets.WIFI_PSK`,
+  `secrets.SSH_PUBLIC_KEY`) and passed to `pmbootstrap` as env vars /
+  `pmbootstrap install --password`/`config ssh_keys` inputs — never written to
+  a file that gets `git add`ed. Only the resulting **image artifact** needs to
+  stay private (see above); the repo and its source do not need to.
 - The `fp2-server` APK: nginx, `sshd` with `authorized_keys` and password auth
   disabled, Avahi, `UI=none`.
 - A `content-sync` OpenRC oneshot: `curl` + `tar` from a raw tarball URL,
@@ -92,9 +107,11 @@ serves without touching the device.
 - **Moving the Wi-Fi PSK out of the image** — instead, the appliance goes on an
   isolated IoT/guest SSID with a throwaway PSK. A leaked credential is then worth
   nothing, and the security win comes from segmenting an unpatchable 2015 device off
-  the main network rather than from a more complicated build. Note the repo itself
-  can still be public: `build.sh` templates the PSK in at build time and only the
-  artifact must stay private.
+  the main network rather than from a more complicated build. The repo itself can
+  still go public later: the PSK (and the SSH key) come from GitHub Actions
+  repository secrets at build time, never from a committed file — see the
+  secrets-handling bullet in MVP Scope above. Only the resulting artifact must
+  stay private.
 - **A polling timer for content** — considered and dropped. Natural reboots are far
   too rare on an always-on box, and using reboot *as* the publish trigger would make
   the riskiest routine operation on eight-year-old hardware also the most frequent

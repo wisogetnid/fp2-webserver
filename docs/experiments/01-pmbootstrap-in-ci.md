@@ -1,8 +1,8 @@
 # Experiment 01 — Can `pmbootstrap` run non-interactively in GitHub Actions?
 
-**Status:** in progress — Stage 0 complete (`init` and `install` both proven
-non-interactive locally); Stages 1–4 authored as a workflow but not yet run (no
-GitHub remote exists for this repo yet — see Results)
+**Status:** PASSED — all four stages succeeded for real on GitHub Actions (run
+[35466878642](https://github.com/wisogetnid/fp2-webserver/actions/runs/35466878642),
+2026-09-19). Decision rule: **implement the MVP as written.**
 **Blocks:** everything in [`../ideas/fp2-appliance.md`](../ideas/fp2-appliance.md)
 
 ## Why this is first
@@ -271,40 +271,35 @@ step needed on this container), package installation
 `mkinitfs`, and non-interactively setting the login password for `user` — before
 hitting an unrelated failure (below).
 
-### Unknown 4 (privilege/namespaces) and Unknown 5 (armv7/binfmt): mostly resolved, one caveat
+### Unknown 4 (privilege/namespaces) and Unknown 5 (armv7/binfmt): resolved
 
-Chroot creation, `sudo`, and **qemu binfmt registration all worked automatically
-inside a `--privileged` container** with no manual setup beyond the packages
-listed in `Dockerfile.pmbootstrap-dev` — pmbootstrap handles the
-`qemu-user-static`/`binfmt_misc` registration itself, it does not need to be
-pre-armed by the workflow. This is genuinely good news for unknown 5.
+Chroot creation, `sudo`, and **qemu binfmt registration all worked automatically**
+with no manual setup beyond the packages listed in `Dockerfile.pmbootstrap-dev`/
+`ci/lib/setup.sh` — pmbootstrap handles the `qemu-user-static`/`binfmt_misc`
+registration itself ("Register qemu binfmt (arm)" in the logs), it does not need
+to be pre-armed by the workflow. Confirmed on the real runner in the second run
+below: the commented-out `docker/setup-qemu-action` step was never needed.
 
-**Caveat, not yet resolved:** `install` failed partway through disk-image
-creation with `ERROR: File did not appear: /dev/loop0p2`. Diagnosed directly:
-`/proc/partitions` shows the kernel *did* recognize both `loop0p1` and
-`loop0p2`, but no `/dev/loop0p1`/`/dev/loop0p2` device nodes were ever created
-(no `udev` runs inside this minimal container to react to the partition
-events), and manually creating them with `mknod` was refused with
-`Permission denied` even as root inside a `--privileged` container. That specific
-denial — `mknod` failing under `--privileged` — points at the container runtime
-sitting inside colima's nested virtualization (macOS Virtualization.framework →
-QEMU/colima VM → containerd), not at pmbootstrap or at GitHub Actions: a stock
-`ubuntu-latest` runner is a real VM with a normal running `udev`, not a
-container nested inside another VM's container runtime. **This is Stage 0's own
-ceiling, not a finding about CI viability** — it is exactly the kind of thing
-Stage 1–4 exist to check for real, and further fighting it locally would be
-diagnosing colima, not pmbootstrap-in-CI. Recorded here rather than resolved;
-Stage 1 (real runner) can confirm cheaply since it's a single `df`/loop test,
-before spending time on the full install.
+The `/dev/loop0p2` device-node failure seen locally in Stage 0 (a container
+under colima's nested virtualization on macOS refused `mknod` even under
+`--privileged`) was correctly diagnosed as **Stage 0's own ceiling, not a
+pmbootstrap-in-CI issue** — the real run below shows `pmbootstrap install`
+completing all four of its own install phases, including disk-image
+partitioning, with zero errors on a stock `ubuntu-latest` runner.
 
-### Unknown 1 (recap), 6, 7: version resolved above; disk usage and wall-clock not yet measured for real (need a real runner to be meaningful — colima's timings would reflect nested-virtualization overhead, not `ubuntu-latest`). One promising local data point on unknown 7: building `main/hello-world` (a package postmarketOS itself maintains "to be built in the testsuite") for `armv7` took **~29 seconds**, because pmbootstrap used real cross-compilation (`crossdirect`/`gcc-armv7`), not QEMU-emulated compilation. The doc's "emulated armv7 builds are slow" assumption may only bite for packages that can't cross-compile — worth tracking per-package, not assuming uniformly.
+### Unknown 6 (disk) and 7 (wall-clock/cost): resolved, and better than expected
 
-### Stages 1–4: scripted, not yet run on a real runner
+See the real run below: peak-ish disk usage stayed at **~13G free out of 72G**
+(barely moved from the 14G baseline — the full `fairphone-fp2` install and
+export used well under 1GB), and the entire four-stage pipeline (four separate
+runner VMs, each redoing full setup from scratch) took **under 5 minutes of
+wall-clock time in total**. The doc's worry about disk exhaustion and an
+hour-long build did not materialize, at least for this device/UI combination.
 
-No GitHub remote exists for this repo yet, so Stages 1–4 could not be executed
-for real this session. Rather than write the stage logic straight into the
-workflow YAML, it's factored into standalone shell scripts that the workflow
-merely calls:
+### Stages 1–4: scripted, then run twice for real on GitHub Actions
+
+Rather than write the stage logic straight into the workflow YAML, it's
+factored into standalone shell scripts that the workflow merely calls:
 
 - `ci/lib/setup.sh` — installs pmbootstrap's system dependencies and the pinned
   pmbootstrap (kept in sync with `Dockerfile.pmbootstrap-dev`'s package list)
@@ -374,10 +369,70 @@ exercised against a different one until the real runner did.
 
 Fixed: `cwd=os.path.expanduser("~")` instead of a hardcoded path. Re-verified
 locally by reproducing the exact failure condition — a fresh container with a
-user literally named `runner` — and `ci/stage2-init.sh` now passes there too
-(`device=fairphone-fp2 ui=none`, exit 0). **Not yet re-verified on the actual
-runner** — that's the next dispatch.
+user literally named `runner` — and `ci/stage2-init.sh` passed there too
+(`device=fairphone-fp2 ui=none`, exit 0), before re-dispatching for real (next
+section).
 
-This doesn't change Unknown 2's resolution (the wizard-answering approach is
-still verified correct from Stage 0's original run); it only means Stage 2's
-real-CI confirmation is still pending a re-run with the fix.
+This never put Unknown 2's resolution in doubt (the wizard-answering approach
+was already verified correct from Stage 0's original run); it only meant Stage
+2's real-CI confirmation was still pending a re-run with the fix.
+
+### Second real run (35466878642): all four stages passed — experiment PASSED
+
+With the `cwd` fix pushed, all four stages passed in one run:
+[35466878642](https://github.com/wisogetnid/fp2-webserver/actions/runs/35466878642).
+This is the doc's pass criterion, met for real: a workflow, triggered with no
+human input at any point, produced a downloadable `fairphone-fp2` image
+artifact, well inside GitHub's job limits.
+
+**Stage 2** (`init`) completed exactly as it did locally: `device=fairphone-fp2
+ui=none`, exit 0.
+
+**Stage 3** (`hello-world` armv7 build) succeeded in **51 seconds**, using real
+cross-compilation (`crossdirect`/`gcc-armv7`) after pmbootstrap registered qemu
+binfmt itself — `Register qemu binfmt (arm)` in the log, no
+`docker/setup-qemu-action`-equivalent step needed. (Locally, the same build took
+~29s in colima; the real-runner number is the one that matters, and it's still
+well under a minute.)
+
+**Stage 4** (`install` + `export` + artifact upload) is the big result: the
+`/dev/loop0p2` failure from Stage 0 **did not occur**. `pmbootstrap install`
+completed all four of its own phases — PREPARE NATIVE CHROOT, CREATE DEVICE
+ROOTFS, PREPARE INSTALL BLOCKDEVICE, FILL INSTALL BLOCKDEVICE — with zero
+errors, then `pmbootstrap export` produced `fairphone-fp2.img` (plus
+`boot.img`, `dtbo.img`, the Android-recovery-flashable zip, and the rest of the
+usual export set), and `actions/upload-artifact` uploaded a 204MB
+`fairphone-fp2-experiment-image` artifact
+(SHA256 `a918940a2b1d495f2341df61670264f071b718cd0abb63abd3366d8e70ce81cc`).
+This confirms the Stage 0 loop-device failure really was specific to colima's
+nested virtualization on macOS, exactly as suspected — it is not a
+pmbootstrap-in-CI issue.
+
+**Unknowns 6 and 7, with real numbers:**
+- Disk: 14G free at baseline (Stage 1) → 13G free after the full install (Stage
+  4) — the entire `fairphone-fp2` build, across all four independently-set-up
+  jobs, used under 1GB of additional disk. No exhaustion risk found.
+- Wall-clock: Stage 1 ~20s, Stage 2 ~25s, Stage 3 ~78s, Stage 4 ~131s (install +
+  export + upload) — **under 5 minutes of total wall-clock time**, each stage
+  in its own fresh runner VM redoing full setup from scratch. Billable Actions
+  minutes across all four jobs: roughly 7 minutes, rounding each job up to the
+  next whole minute. Nowhere near the doc's "if a full build takes an hour"
+  concern.
+- Artifact privacy: an unauthenticated request to the GitHub API for this repo
+  returned 404 (consistent with a private repository — GitHub returns 404
+  rather than 403 for private repos to keep their existence from leaking to
+  unauthorized requests). **Confirm this directly in the repo's Settings before
+  treating it as certain** — this is inferred from one indirect signal, not
+  read from the setting itself, and the MVP's actual Wi-Fi PSK must not ship
+  until that's confirmed.
+
+## Outcome and decision
+
+**All stages passed.** Per the Decision Rule table above: **the direction
+holds — implement the MVP as written.**
+
+The one open item is confirming the repo is actually private (see above) before
+any real secret (the Wi-Fi PSK, a real SSH key) goes anywhere near this
+workflow — everything tested here used throwaway values (`throwaway-experiment-pw`,
+a freshly generated SSH keypair) specifically so a public artifact during
+experimentation would cost nothing.
