@@ -112,8 +112,10 @@ runner, and get the real disk baseline for unknown 6.
 **Dependencies:** Task 1
 
 **Files likely touched:**
-- `.github/workflows/pmbootstrap-experiment.yml` — written (`stage1-smoke` job),
-  not yet run
+- `ci/stage1-smoke.sh` + `ci/lib/setup.sh` — written, syntax-checked, not yet
+  run on a real Linux host or in the workflow
+- `.github/workflows/pmbootstrap-experiment.yml` — `stage1-smoke` job just
+  calls the script above
 
 **Estimated scope:** XS
 
@@ -143,9 +145,12 @@ locally.
 **Dependencies:** Task 2, Task 3
 
 **Files likely touched:**
-- `.github/workflows/pmbootstrap-experiment.yml` — written (`stage2-init` job,
-  runs `ci/pmbootstrap-init-answers.py` and checks `pmbootstrap config`
-  afterward), not yet run
+- `ci/stage2-init.sh` + `ci/lib/init.sh` — written, and re-verified end-to-end
+  in a fresh throwaway container (not the Stage 0 dev container): reached
+  `device=fairphone-fp2 ui=none` again. Not yet run on a real (non-nested-
+  virtualization) Linux host or in the actual workflow.
+- `.github/workflows/pmbootstrap-experiment.yml` — `stage2-init` job just calls
+  the script above
 
 **Estimated scope:** S
 
@@ -186,8 +191,10 @@ successfully for `armv7` locally in Stage 0 in ~29s, via real cross-compilation
 **Dependencies:** Task 4
 
 **Files likely touched:**
-- `.github/workflows/pmbootstrap-experiment.yml` — written (`stage3-build`
-  job), not yet run
+- `ci/stage3-build.sh` — written, syntax-checked, runnable standalone on any
+  real Linux host; not yet run there or in the workflow
+- `.github/workflows/pmbootstrap-experiment.yml` — `stage3-build` job just
+  calls the script above
 
 **Estimated scope:** S
 
@@ -224,14 +231,16 @@ flags, real disk usage, real wall-clock and cost).
 **Dependencies:** Task 5
 
 **Files likely touched:**
-- `.github/workflows/pmbootstrap-experiment.yml` — written (`stage4-full-install`
-  job: throwaway SSH key, `pmbootstrap install --password ...`, `export`,
-  `upload-artifact`), not yet run. Locally (Stage 0), the equivalent `install`
-  command got through package installation and password-setting with zero
-  prompts, then failed on a `/dev/loop0p2` loop-device issue that looks specific
-  to colima's nested virtualization — this job is specifically designed to
-  reveal whether that also happens on a real runner (see Results in the
-  experiment doc).
+- `ci/stage4-install.sh` — written, syntax-checked, runnable standalone on any
+  real Linux host (`bash ci/stage4-install.sh [export_folder]`); not yet run
+  there or in the workflow. Locally (Stage 0, via colima), the equivalent
+  `install` command got through package installation and password-setting with
+  zero prompts, then failed on a `/dev/loop0p2` loop-device issue that looks
+  specific to colima's nested virtualization — this script is specifically
+  designed to reveal whether that also happens on a real (non-nested) host or
+  runner.
+- `.github/workflows/pmbootstrap-experiment.yml` — `stage4-full-install` job
+  calls the script above, then `actions/upload-artifact`
 
 **Estimated scope:** S
 

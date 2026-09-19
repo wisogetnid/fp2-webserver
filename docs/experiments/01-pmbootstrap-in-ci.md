@@ -299,20 +299,38 @@ before spending time on the full install.
 
 ### Unknown 1 (recap), 6, 7: version resolved above; disk usage and wall-clock not yet measured for real (need a real runner to be meaningful — colima's timings would reflect nested-virtualization overhead, not `ubuntu-latest`). One promising local data point on unknown 7: building `main/hello-world` (a package postmarketOS itself maintains "to be built in the testsuite") for `armv7` took **~29 seconds**, because pmbootstrap used real cross-compilation (`crossdirect`/`gcc-armv7`), not QEMU-emulated compilation. The doc's "emulated armv7 builds are slow" assumption may only bite for packages that can't cross-compile — worth tracking per-package, not assuming uniformly.
 
-### Stages 1–4: workflow authored, not yet run on a real runner
+### Stages 1–4: scripted, not yet run on a real runner
 
 No GitHub remote exists for this repo yet, so Stages 1–4 could not be executed
-for real this session. Per your own request, they're captured as a ready-to-run
-workflow instead:
-[`​.github/workflows/pmbootstrap-experiment.yml`](../../.github/workflows/pmbootstrap-experiment.yml)
+for real this session. Rather than write the stage logic straight into the
+workflow YAML, it's factored into standalone shell scripts that the workflow
+merely calls:
+
+- `ci/lib/setup.sh` — installs pmbootstrap's system dependencies and the pinned
+  pmbootstrap (kept in sync with `Dockerfile.pmbootstrap-dev`'s package list)
+- `ci/lib/init.sh` — runs `ci/pmbootstrap-init-answers.py` and verifies the
+  resulting `pmbootstrap config` values, not just the exit code
+- `ci/stage1-smoke.sh`, `ci/stage2-init.sh`, `ci/stage3-build.sh`,
+  `ci/stage4-install.sh` — one per stage, each runnable standalone
+
+**These scripts run on any real Debian/Ubuntu Linux host, not just inside
+GitHub Actions.** `ci/stage2-init.sh` was actually re-verified end-to-end this
+way, in a fresh throwaway container with nothing pre-installed (not the Stage 0
+dev container), and it reached `device=fairphone-fp2 ui=none` again. If a real
+(non-nested-virtualization) Linux machine becomes available before a GitHub
+remote does, these scripts can answer Stages 3 and 4 directly — `bash
+ci/stage3-build.sh`, `bash ci/stage4-install.sh` — with no CI or remote
+required. What a real Linux host *can't* substitute for is confirming behavior
+specific to the `ubuntu-latest` runner image itself (exact kernel, exact
+preinstalled packages) — that part still needs the workflow.
+
+[`.github/workflows/pmbootstrap-experiment.yml`](../../.github/workflows/pmbootstrap-experiment.yml)
 (`workflow_dispatch`-only, so it won't fire on push once this repo gets a
-remote). It implements all four stages as separate jobs (`stage1-smoke` →
-`stage2-init` → `stage3-build` → `stage4-full-install`, chained with `needs:`),
-using exactly the commands verified locally in Stage 0 above: the same system
-package list as `Dockerfile.pmbootstrap-dev`, the same
-`ci/pmbootstrap-init-answers.py` driver, `main/hello-world` for the Stage 3
-armv7 build, and `pmbootstrap install --password ... ` with a throwaway SSH key
-for Stage 4.
+remote) chains the same four scripts as jobs (`stage1-smoke` → `stage2-init` →
+`stage3-build` → `stage4-full-install`, via `needs:`), using exactly the
+commands verified locally in Stage 0 above: the same system package list,
+`main/hello-world` for the Stage 3 armv7 build, and
+`pmbootstrap install --password ...` with a throwaway SSH key for Stage 4.
 
 Two things it's specifically designed to surface, called out in comments in the
 file itself:
