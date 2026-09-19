@@ -1,0 +1,43 @@
+# Local iteration environment for Experiment 01 (docs/experiments/01-pmbootstrap-in-ci.md).
+#
+# pmbootstrap does not run on macOS, so this container is Stage 0's fast-feedback
+# loop: iterate on the non-interactive init/install invocation here (seconds per
+# retry) instead of through git-push-to-CI cycles (minutes per retry).
+#
+# It also doubles as the contingency build path from the experiment doc: if CI
+# turns out not to be viable, `docker run --privileged` against this image on the
+# Mac is the fallback "one command" build.
+#
+# Usage:
+#   docker build -f Dockerfile.pmbootstrap-dev -t pmb-dev .
+#   docker run --privileged -it pmb-dev
+FROM python:3.12-slim
+
+# Exact package list pmbootstrap 3.9.0 requires beyond git/sudo, found by running
+# `pmbootstrap --help`/`init` and installing whatever `require_programs()` (in
+# pmb/config/init.py) reported missing, one at a time.
+RUN apt-get update -qq && apt-get install -y -qq \
+    git ca-certificates sudo procps kpartx util-linux e2fsprogs dosfstools \
+    parted rsync ccache tar unzip findutils gawk file xz-utils zstd openssl \
+    && rm -rf /var/lib/apt/lists/*
+
+# pmbootstrap refuses to run as root (see pmb/config/init.py) and expects
+# passwordless sudo internally for chroot operations — matches how GitHub
+# Actions runners are set up (non-root `runner` user, passwordless sudo).
+RUN useradd -m -s /bin/bash builder \
+    && echo 'builder ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/builder \
+    && chmod 0440 /etc/sudoers.d/builder
+
+USER builder
+WORKDIR /home/builder
+
+ARG PMBOOTSTRAP_VERSION=3.11.1
+RUN git clone --quiet --branch ${PMBOOTSTRAP_VERSION} --depth 1 \
+        https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git \
+        /home/builder/pmbootstrap \
+    && pip install --quiet --user -e /home/builder/pmbootstrap \
+    && pip install --quiet --user pexpect
+
+ENV PATH="/home/builder/.local/bin:${PATH}"
+
+CMD ["/bin/bash"]

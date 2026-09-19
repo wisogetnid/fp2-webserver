@@ -17,13 +17,13 @@ so every later stage is reproducible and the config-format question (v2 vs v3
 config file) has one fixed answer instead of shifting underfoot.
 
 **Acceptance criteria:**
-- [ ] An exact `pmbootstrap` version/tag/commit is chosen and written down
-- [ ] `pmbootstrap --help` (or `init --help` / `install --help`) has been read for
+- [x] An exact `pmbootstrap` version/tag/commit is chosen and written down
+- [x] `pmbootstrap --help` (or `init --help` / `install --help`) has been read for
       that exact version — not assumed from memory or from a different version's
       docs
 
 **Verification:**
-- [ ] Manual check: the version string appears in
+- [x] Manual check: the version string appears in
       `docs/experiments/01-pmbootstrap-in-ci.md` under Results, alongside how it
       was installed (pip package, git clone + tag, distro package)
 
@@ -45,19 +45,24 @@ without any prompt blocking, for device `fairphone-fp2`, UI `none`. This resolve
 unknowns 1–3 and partially 4 before any CI minutes are spent.
 
 **Acceptance criteria:**
-- [ ] `pmbootstrap init` completes non-interactively (config file, `-y`/`--yes`
+- [x] `pmbootstrap init` completes non-interactively (config file, `-y`/`--yes`
       flag, or piped answers — whichever actually works for the pinned version)
       with device `fairphone-fp2` and UI `none`
+      — resolved via a `pexpect` driver (`ci/pmbootstrap-init-answers.py`), not
+      a flag or `-y`; see Results in the experiment doc for why
 - [ ] `pmbootstrap install` completes non-interactively, with the flags used for
       user/password/SSH-key handling identified and confirmed to cover every
       prompt the wizard would otherwise show
-- [ ] The exact invocation (config file contents + command line) is captured
+- [x] The exact invocation (config file contents + command line) is captured
       somewhere durable, not just left in shell history
+      — `Dockerfile.pmbootstrap-dev` + `ci/pmbootstrap-init-answers.py`, committed
 
 **Verification:**
-- [ ] Manual check: re-running the captured invocation from a clean container
+- [x] Manual check: re-running the captured invocation from a clean container
       reproduces the same non-interactive success (no leftover state making it
       look non-interactive when it isn't)
+      — confirmed via `pmbootstrap config device`/`config ui` after the run, not
+      just the exit code (see the qemu-amd64 near-miss recorded in Results)
 
 **Dependencies:** Task 1
 

@@ -1,6 +1,7 @@
 # Experiment 01 — Can `pmbootstrap` run non-interactively in GitHub Actions?
 
-**Status:** not started
+**Status:** in progress — Stage 0 non-interactive `init` proven; `install` and CI
+stages not yet attempted (see Results)
 **Blocks:** everything in [`../ideas/fp2-appliance.md`](../ideas/fp2-appliance.md)
 
 ## Why this is first
@@ -127,5 +128,136 @@ container route reaches it too.
 
 ## Results
 
-_To be filled in as stages complete. Record the pinned `pmbootstrap` version, the
-exact working invocation, wall-clock time per stage, and peak disk usage._
+### Pinned version
+
+`pmbootstrap` **3.11.1** (tag `3.11.1`), cloned from
+`https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git`.
+
+**Correction:** this doc originally pinned 3.9.0, found by running
+`git ls-remote --tags | tail -20` — the tail happened to land near, but not at,
+the true end of an *unsorted* ref list, so several newer releases (3.10.0 through
+3.11.1) were missed. Caught only because `pmaports`' current `pmaports.cfg`
+declares `pmbootstrap_min_version=3.11.0` and 3.9.0 hit that check and refused to
+run (see Unknown 2 below) — a good reminder that pmaports enforces this itself,
+so a too-old pin fails loudly rather than silently. Correct way to list tags:
+`git ls-remote --tags <url> | awk '{print $2}' | sed 's#refs/tags/##' | sort -V`.
+
+Verified for this exact version by running `pmbootstrap --help`,
+`pmbootstrap init --help`, `pmbootstrap install --help`, and
+`pmbootstrap config --help` inside a plain `python:3.12-slim` container (no
+privilege needed for `--help`). The `--help` output itself did not materially
+differ from 3.9.0's for these four commands.
+
+### Unknown 1 — version and config format: resolved
+
+Confirmed directly from `pmbootstrap --help`'s `-c CONFIG` option: the config file
+is `pmbootstrap_v3.cfg` (default location `~/.config/`), matching the "v3
+introduced a new file" note above. Global flag is `-c`/`--config`, not a
+version-specific env var.
+
+### Unknown 2 — non-interactive `init`: **confirmed blocker, with a concrete fix path**
+
+This is the most important finding, and it needed reading `pmb/config/init.py`
+and `pmb/helpers/cli.py` in the pinned 3.9.0 source directly — nothing here is
+inferred from search results.
+
+**`init` has no CLI flags for values.** `pmbootstrap init --help` shows only
+`--shallow-initial-clone`. No config-injection flag, no device/UI flag.
+
+**`pmbootstrap config <key> <value>` cannot bootstrap a config from nothing.**
+Tested directly: running `pmbootstrap config work ...` before any `init` fails
+with `ERROR: Run 'pmbootstrap init' first to generate a config file`. `config` can
+only edit a `pmbootstrap_v3.cfg` that already exists — it is not a way to skip the
+wizard, only a way to tweak it afterwards.
+
+**`-y`/`--assume-yes` does not do what it sounds like, and makes this *harder*,
+not easier.** Read directly from `pmb/helpers/cli.py`: `confirm()` checks
+`if get_context().assume_yes: return True` — unconditionally `True`, not "accept
+the displayed default." Two consequences:
+- Every yes/no prompt in the wizard (e.g. "Change them?" for additional options,
+  "Change mirror?") gets auto-answered **yes**, which *opens* optional sub-flows
+  (extra space / boot size / jobs / ccache / sudo timer / mirror selection —
+  including a live HTTP call to `postmarketos.org/mirrors.json`) that a plain
+  blank-default answer would have skipped entirely.
+- The old CI folklore (`yes "" | pmbootstrap init`, found in search results) is
+  answering a **different** kind of prompt — the free-text/choice prompts built
+  on `ask()`, not `confirm()`. Those are unaffected by `-y` and still read from
+  stdin regardless.
+
+**The wizard's prompt sequence is conditional, not fixed-length.** Traced through
+`pmb/config/init.py`'s `frontend()` line by line. Confirmed prompts, in order:
+work path → pmaports path (triggers a real `pmaports` clone) → channel → vendor →
+device codename → kernel → **[conditional]** provider selects (only if the
+device's `APKBUILD` declares `_pmb_select` — unknown for `fairphone-fp2` without
+running it) → **[conditional]** keymap (only if the device exists and has
+keymaps) → username → **[conditional]** 3× provider-select for
+`postmarketos-base`/`-base-ui`/`-usb-moded` → UI → **[conditional]** UI extras →
+systemd choice → **[conditional]** UI provider select → additional-options
+confirm → extra packages → timezone confirm (**skipped entirely** if the
+container has no `/etc/localtime`, which ours didn't) → locale → hostname → SSH
+keys confirm (**skipped entirely and auto-`False`** if no keys match
+`ssh_key_glob` — relevant, since `--password`-style secrets aside, the FP2 image
+needs a baked SSH key per the MVP doc) → build-packages confirm → optional
+zap-chroots confirm (skipped on a fresh work dir).
+
+Because several steps are conditional on runtime data (does this device have
+multiple kernel/keymap options, does this package declare `_pmb_select`), a
+blind fixed sequence of piped answers is fragile: one wrong guess about whether
+a conditional prompt fires shifts every subsequent answer onto the wrong
+question. This — not a single infinite-loop bug — is almost certainly what
+produced the exact-same-question-repeating, 64MB-of-output behavior seen in an
+earlier `yes "" | pmbootstrap -y init` attempt: a slow `pmaports` clone plus a
+non-fixed prompt sequence being blindly fed a single repeated answer.
+
+**Conclusion — resolved.** Built the fix: a `pexpect`-based driver,
+[`ci/pmbootstrap-init-answers.py`](../../ci/pmbootstrap-init-answers.py), that
+matches on each prompt's literal text (not position) and sends the right answer
+for that prompt, accepting pmbootstrap's own default for everything else.
+
+**Verified working end-to-end** in the container defined by
+[`Dockerfile.pmbootstrap-dev`](../../Dockerfile.pmbootstrap-dev) (pmbootstrap
+3.11.1, non-root user, passwordless sudo — matching a GitHub Actions runner):
+
+```
+$ python3 ci/pmbootstrap-init-answers.py
+...
+[92mDONE![0m
+--- pmbootstrap init exited with status 0 ---
+$ pmbootstrap config device
+fairphone-fp2
+$ pmbootstrap config ui
+none
+```
+
+One real bug found and fixed along the way, worth recording because it's a
+non-obvious failure mode: the driver's first version used the regex
+`Vendor:\s*$` for the vendor prompt, which never matched, because pmbootstrap
+always shows a bracketed default — even on a first-ever `init` it defaults to
+its own built-in fallback device, `qemu-amd64` (prompt text is literally
+`Vendor [qemu]: `, not `Vendor: `). The unmatched pattern silently fell through
+to the generic "accept blank" handler, so the first full run "succeeded" with
+exit 0 but silently configured `qemu-amd64` instead of `fairphone-fp2` — a
+successful-looking non-interactive `init` for the *wrong device*, which would
+have been easy to miss without checking `pmbootstrap config device` afterward.
+Fixed by requiring `.*` before the colon in every specific pattern
+(`Vendor.*:\s*$`). **Lesson for later stages: always verify `pmbootstrap config`
+values after any non-interactive `init`, don't just check the exit code.**
+
+fp2 also turned out to be in pmaports' "Testing" device category (not
+"Main"/"Community"), and has exactly one kernel option and no keymap choices for
+this device, so those two wizard steps didn't even fire — one more instance of
+the prompt sequence being genuinely conditional, as suspected above.
+
+### Unknown 3 — non-interactive `install`: partially resolved
+
+`pmbootstrap install --help` confirms `--password PASSWORD` exists exactly as
+guessed ("dummy password for automating the installation... may be logged to the
+logfile, do not use an important password"). No dedicated SSH-key flag exists on
+`install` itself — `ssh_keys`/`ssh_key_glob` are `config` keys instead (see
+above), so SSH key provisioning is expected to happen via `pmbootstrap config`
+before `install` runs, not via an `install` flag. Not yet tested end-to-end.
+
+### Unknowns 4–7: not yet tested
+
+Require an actual `init`/`install` run (privileged, chroot-capable), which is the
+next Stage 0 step.
