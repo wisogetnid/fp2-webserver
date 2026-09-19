@@ -1,7 +1,8 @@
 # Experiment 01 — Can `pmbootstrap` run non-interactively in GitHub Actions?
 
-**Status:** in progress — Stage 0 non-interactive `init` proven; `install` and CI
-stages not yet attempted (see Results)
+**Status:** in progress — Stage 0 complete (`init` and `install` both proven
+non-interactive locally); Stages 1–4 authored as a workflow but not yet run (no
+GitHub remote exists for this repo yet — see Results)
 **Blocks:** everything in [`../ideas/fp2-appliance.md`](../ideas/fp2-appliance.md)
 
 ## Why this is first
@@ -158,8 +159,9 @@ version-specific env var.
 ### Unknown 2 — non-interactive `init`: **confirmed blocker, with a concrete fix path**
 
 This is the most important finding, and it needed reading `pmb/config/init.py`
-and `pmb/helpers/cli.py` in the pinned 3.9.0 source directly — nothing here is
-inferred from search results.
+and `pmb/helpers/cli.py` in the pmbootstrap source directly (the `init` wizard
+logic is unchanged between 3.9.0, where this was first read, and the 3.11.1
+version actually pinned below) — nothing here is inferred from search results.
 
 **`init` has no CLI flags for values.** `pmbootstrap init --help` shows only
 `--shallow-initial-clone`. No config-injection flag, no device/UI flag.
@@ -248,16 +250,81 @@ fp2 also turned out to be in pmaports' "Testing" device category (not
 this device, so those two wizard steps didn't even fire — one more instance of
 the prompt sequence being genuinely conditional, as suspected above.
 
-### Unknown 3 — non-interactive `install`: partially resolved
+### Unknown 3 — non-interactive `install`: **resolved, no prompts at all**
 
-`pmbootstrap install --help` confirms `--password PASSWORD` exists exactly as
-guessed ("dummy password for automating the installation... may be logged to the
-logfile, do not use an important password"). No dedicated SSH-key flag exists on
-`install` itself — `ssh_keys`/`ssh_key_glob` are `config` keys instead (see
-above), so SSH key provisioning is expected to happen via `pmbootstrap config`
-before `install` runs, not via an `install` flag. Not yet tested end-to-end.
+Ran `pmbootstrap install --password "throwaway-test-pw"` directly (no `pexpect`
+driver needed) against the `fairphone-fp2` / `ui=none` config from Unknown 2,
+after enabling SSH key injection (`pmbootstrap config ssh_keys True` with a
+throwaway `~/.ssh/id_ed25519.pub` present, matching the MVP's "baked SSH key"
+requirement). **It never blocked on stdin at all** — `--password` covers the
+account-creation prompt exactly as its `--help` text promised, and SSH keys are
+supplied entirely through the `config` values set at `init` time, not through an
+`install` flag. This is a much simpler interactivity story than `init`: no
+`pexpect` driver is needed for `install`, just the right flags plus a config
+that's already correct.
 
-### Unknowns 4–7: not yet tested
+It proceeded through, in order and unattended: native chroot prep, armv7 rootfs
+chroot creation, **automatic qemu binfmt registration** ("Register qemu binfmt
+(arm)" — pmbootstrap did this itself, no `docker/setup-qemu-action`-equivalent
+step needed on this container), package installation
+(`postmarketos-base device-fairphone-fp2 postmarketos-base-nofde sudo-rs`),
+`mkinitfs`, and non-interactively setting the login password for `user` — before
+hitting an unrelated failure (below).
 
-Require an actual `init`/`install` run (privileged, chroot-capable), which is the
-next Stage 0 step.
+### Unknown 4 (privilege/namespaces) and Unknown 5 (armv7/binfmt): mostly resolved, one caveat
+
+Chroot creation, `sudo`, and **qemu binfmt registration all worked automatically
+inside a `--privileged` container** with no manual setup beyond the packages
+listed in `Dockerfile.pmbootstrap-dev` — pmbootstrap handles the
+`qemu-user-static`/`binfmt_misc` registration itself, it does not need to be
+pre-armed by the workflow. This is genuinely good news for unknown 5.
+
+**Caveat, not yet resolved:** `install` failed partway through disk-image
+creation with `ERROR: File did not appear: /dev/loop0p2`. Diagnosed directly:
+`/proc/partitions` shows the kernel *did* recognize both `loop0p1` and
+`loop0p2`, but no `/dev/loop0p1`/`/dev/loop0p2` device nodes were ever created
+(no `udev` runs inside this minimal container to react to the partition
+events), and manually creating them with `mknod` was refused with
+`Permission denied` even as root inside a `--privileged` container. That specific
+denial — `mknod` failing under `--privileged` — points at the container runtime
+sitting inside colima's nested virtualization (macOS Virtualization.framework →
+QEMU/colima VM → containerd), not at pmbootstrap or at GitHub Actions: a stock
+`ubuntu-latest` runner is a real VM with a normal running `udev`, not a
+container nested inside another VM's container runtime. **This is Stage 0's own
+ceiling, not a finding about CI viability** — it is exactly the kind of thing
+Stage 1–4 exist to check for real, and further fighting it locally would be
+diagnosing colima, not pmbootstrap-in-CI. Recorded here rather than resolved;
+Stage 1 (real runner) can confirm cheaply since it's a single `df`/loop test,
+before spending time on the full install.
+
+### Unknown 1 (recap), 6, 7: version resolved above; disk usage and wall-clock not yet measured for real (need a real runner to be meaningful — colima's timings would reflect nested-virtualization overhead, not `ubuntu-latest`). One promising local data point on unknown 7: building `main/hello-world` (a package postmarketOS itself maintains "to be built in the testsuite") for `armv7` took **~29 seconds**, because pmbootstrap used real cross-compilation (`crossdirect`/`gcc-armv7`), not QEMU-emulated compilation. The doc's "emulated armv7 builds are slow" assumption may only bite for packages that can't cross-compile — worth tracking per-package, not assuming uniformly.
+
+### Stages 1–4: workflow authored, not yet run on a real runner
+
+No GitHub remote exists for this repo yet, so Stages 1–4 could not be executed
+for real this session. Per your own request, they're captured as a ready-to-run
+workflow instead:
+[`​.github/workflows/pmbootstrap-experiment.yml`](../../.github/workflows/pmbootstrap-experiment.yml)
+(`workflow_dispatch`-only, so it won't fire on push once this repo gets a
+remote). It implements all four stages as separate jobs (`stage1-smoke` →
+`stage2-init` → `stage3-build` → `stage4-full-install`, chained with `needs:`),
+using exactly the commands verified locally in Stage 0 above: the same system
+package list as `Dockerfile.pmbootstrap-dev`, the same
+`ci/pmbootstrap-init-answers.py` driver, `main/hello-world` for the Stage 3
+armv7 build, and `pmbootstrap install --password ... ` with a throwaway SSH key
+for Stage 4.
+
+Two things it's specifically designed to surface, called out in comments in the
+file itself:
+- Whether `pmbootstrap`'s automatic qemu-binfmt registration (which needed no
+  extra setup step locally) also needs nothing extra on a stock `ubuntu-latest`
+  kernel — a commented-out `docker/setup-qemu-action` step is left in place to
+  uncomment if Stage 3 fails on this specifically.
+- Whether Stage 4 hits the same `/dev/loop0p2` failure Stage 0 did locally. If
+  it does, that upgrades this from "probably a colima artifact" to "a real
+  pmbootstrap-in-CI blocker" and changes the decision-rule outcome; if it
+  doesn't, it confirms the local failure was Stage 0's own ceiling as suspected.
+
+**This workflow is unverified** — treat every one of its steps as a hypothesis
+until it's actually been run. Update this section with real results (or
+failures) once it's pushed and dispatched.

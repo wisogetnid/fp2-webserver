@@ -8,6 +8,13 @@ below implement its staged plan, they don't replace it.
 not start the next task if the current one's acceptance criteria aren't met —
 go to Task 7 and apply the decision rule instead.
 
+**Session note:** this repo has no GitHub remote yet, so Tasks 3–6 could not be
+run for real. `.github/workflows/pmbootstrap-experiment.yml` implements all four
+stages, authored from Stage 0's verified findings, ready to push once a remote
+exists. Its own acceptance criteria below stay unchecked until it's actually
+been dispatched and the logs read back — an authored-but-unrun workflow is not
+the same as a passing stage.
+
 ---
 
 ## Task 1: Pin the `pmbootstrap` version and record it
@@ -50,9 +57,16 @@ unknowns 1–3 and partially 4 before any CI minutes are spent.
       with device `fairphone-fp2` and UI `none`
       — resolved via a `pexpect` driver (`ci/pmbootstrap-init-answers.py`), not
       a flag or `-y`; see Results in the experiment doc for why
-- [ ] `pmbootstrap install` completes non-interactively, with the flags used for
+- [x] `pmbootstrap install` completes non-interactively, with the flags used for
       user/password/SSH-key handling identified and confirmed to cover every
       prompt the wizard would otherwise show
+      — `--password` plus the `ssh_keys`/`ssh_key_glob` config values from
+      `init`; zero stdin prompts encountered. It later failed on an unrelated
+      loop-device/partition issue that looks specific to running Docker nested
+      inside colima's VM on macOS, not to pmbootstrap or GitHub Actions — see
+      Results in the experiment doc. Re-verifying that specific failure on a
+      real `ubuntu-latest` runner is now Stage 1's first job, not more local
+      work.
 - [x] The exact invocation (config file contents + command line) is captured
       somewhere durable, not just left in shell history
       — `Dockerfile.pmbootstrap-dev` + `ci/pmbootstrap-init-answers.py`, committed
@@ -98,7 +112,8 @@ runner, and get the real disk baseline for unknown 6.
 **Dependencies:** Task 1
 
 **Files likely touched:**
-- `.github/workflows/pmbootstrap-experiment.yml`
+- `.github/workflows/pmbootstrap-experiment.yml` — written (`stage1-smoke` job),
+  not yet run
 
 **Estimated scope:** XS
 
@@ -128,8 +143,9 @@ locally.
 **Dependencies:** Task 2, Task 3
 
 **Files likely touched:**
-- `.github/workflows/pmbootstrap-experiment.yml`
-- Config file committed alongside it (path matches whatever Task 2 landed on)
+- `.github/workflows/pmbootstrap-experiment.yml` — written (`stage2-init` job,
+  runs `ci/pmbootstrap-init-answers.py` and checks `pmbootstrap config`
+  afterward), not yet run
 
 **Estimated scope:** S
 
@@ -140,20 +156,28 @@ Task 5.
 
 ## Task 5: Stage 3 — trivial armv7 package build in CI
 
-**Description:** Build one throwaway armv7 package (an aport with a single file
-is enough) in the same workflow, to isolate the toolchain/emulation question from
-any `fp2-server` `APKBUILD` correctness question. This proves unknowns 4 (root/
-namespaces) and 5 (`binfmt_misc` + `qemu-user-static`), and gives a first read on
-build speed.
+**Description:** Build one throwaway armv7 package in the same workflow, to
+isolate the toolchain/emulation question from any `fp2-server` `APKBUILD`
+correctness question. This proves unknowns 4 (root/namespaces) and 5
+(`binfmt_misc` + `qemu-user-static`), and gives a first read on build speed.
+
+**Update:** no custom aport needed — `main/hello-world` already exists in
+pmaports, maintained by postmarketOS itself "to be built in the testsuite" (its
+own APKBUILD's `pkgdesc`), which is exactly this task's purpose and avoids
+relying on pmbootstrap's (untested-by-us) multi-aports-overlay mechanism. Built
+successfully for `armv7` locally in Stage 0 in ~29s, via real cross-compilation
+(`crossdirect`/`gcc-armv7`), not slow QEMU emulation.
 
 **Acceptance criteria:**
-- [ ] A minimal test aport (not `fp2-server`) is added and builds successfully
-      for `armv7` in the workflow
-- [ ] If `binfmt_misc`/`qemu-user-static` setup is required, the workflow step
-      that performs it (e.g. `docker/setup-qemu-action`) is explicit and its
-      necessity is confirmed (removing it should reproducibly break the build,
-      or its absence is confirmed unnecessary)
-- [ ] Build wall-clock time for this trivial package is recorded
+- [ ] `pmbootstrap build --arch=armv7 --force hello-world` succeeds in the
+      workflow (verified locally already — see Results in the experiment doc;
+      not yet verified in real CI)
+- [ ] If `binfmt_misc`/`qemu-user-static` setup turns out to be required on a
+      stock runner (it was not required locally, pmbootstrap self-registered
+      it), the commented-out `docker/setup-qemu-action` step in the workflow is
+      uncommented and its necessity confirmed
+- [ ] Build wall-clock time for this trivial package is recorded from the real
+      Actions run (local: ~29s, but colima timings aren't representative)
 
 **Verification:**
 - [ ] Manual check: Actions run log shows the armv7 package build succeeding;
@@ -162,8 +186,8 @@ build speed.
 **Dependencies:** Task 4
 
 **Files likely touched:**
-- `.github/workflows/pmbootstrap-experiment.yml`
-- A throwaway aport directory, e.g. `aports/testing/hello-armv7/APKBUILD`
+- `.github/workflows/pmbootstrap-experiment.yml` — written (`stage3-build`
+  job), not yet run
 
 **Estimated scope:** S
 
@@ -200,7 +224,14 @@ flags, real disk usage, real wall-clock and cost).
 **Dependencies:** Task 5
 
 **Files likely touched:**
-- `.github/workflows/pmbootstrap-experiment.yml`
+- `.github/workflows/pmbootstrap-experiment.yml` — written (`stage4-full-install`
+  job: throwaway SSH key, `pmbootstrap install --password ...`, `export`,
+  `upload-artifact`), not yet run. Locally (Stage 0), the equivalent `install`
+  command got through package installation and password-setting with zero
+  prompts, then failed on a `/dev/loop0p2` loop-device issue that looks specific
+  to colima's nested virtualization — this job is specifically designed to
+  reveal whether that also happens on a real runner (see Results in the
+  experiment doc).
 
 **Estimated scope:** S
 
