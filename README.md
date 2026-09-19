@@ -45,7 +45,9 @@ echo 'eval "$(mise activate zsh)"' >> ~/.zshrc
 
 ## Project Overview & Deployment
 
-Refer to [`fp2_appliance_build_plan.txt`](./fp2_appliance_build_plan.txt) for the full declarative appliance build plan, including:
-- Alpine package (`aport`) definitions for `nginx` and `networkmanager`
-- Headless battery-less power configuration (`upower.conf`)
+Refer to [`fp2_appliance_build_plan.md`](./fp2_appliance_build_plan.md) (or [`fp2_appliance_build_plan.txt`](./fp2_appliance_build_plan.txt)) for the full declarative appliance build plan, including:
+- Alpine package (`aport`) definitions for `nginx`, `networkmanager`, and `prometheus-node-exporter`
+- Observability endpoints (`/healthz`, `/metrics`) and on-device health check tool
+- Headless battery-less power configuration (`upower.conf`) and thermal tuning
+- Zero-config mDNS discovery (`fairphone-fp2.local`) and ingress tunnel integration (Cloudflare/Pinggy)
 - One-step automated deployment via `pmbootstrap` and `fastboot`
