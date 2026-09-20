@@ -45,9 +45,17 @@ echo 'eval "$(mise activate zsh)"' >> ~/.zshrc
 
 ## Project Overview & Deployment
 
-Refer to [`fp2_appliance_build_plan.md`](./fp2_appliance_build_plan.md) (or [`fp2_appliance_build_plan.txt`](./fp2_appliance_build_plan.txt)) for the full declarative appliance build plan, including:
-- Alpine package (`aport`) definitions for `nginx`, `networkmanager`, and `prometheus-node-exporter`
-- Observability endpoints (`/healthz`, `/metrics`) and on-device health check tool
-- Headless battery-less power configuration (`upower.conf`) and thermal tuning
-- Zero-config mDNS discovery (`fairphone-fp2.local`) and ingress tunnel integration (Cloudflare/Pinggy)
-- One-step automated deployment via `pmbootstrap` and `fastboot`
+The appliance direction and its rationale live in
+[`docs/ideas/fp2-appliance.md`](./docs/ideas/fp2-appliance.md) — a CI-baked,
+immutable `fairphone-fp2` image with LAN-only SSH access, no secret ever
+committed to the repo, and content that arrives on its own rather than being
+baked into the image.
+
+That direction rested on one bet: whether `pmbootstrap` could be driven fully
+non-interactively in GitHub Actions at all. That bet paid off — see
+[`docs/experiments/01-pmbootstrap-in-ci.md`](./docs/experiments/01-pmbootstrap-in-ci.md)
+for the writeup — and the real pipeline now lives in
+[`ci/build-image.sh`](./ci/build-image.sh) and
+[`.github/workflows/build-image.yml`](./.github/workflows/build-image.yml).
+Current progress and the task-by-task plan are tracked in
+[`tasks/plan.md`](./tasks/plan.md) and [`tasks/todo.md`](./tasks/todo.md).

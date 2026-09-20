@@ -432,8 +432,10 @@ to rediscover.
       specific drift *visible* is the acceptance criterion's actual point
 - [x] sha256 of the flashable image published to `$GITHUB_STEP_SUMMARY` so a
       downloaded image can be checked before flashing — guarded to no-op when
-      `$GITHUB_STEP_SUMMARY` is unset (true for every local run), so this half
-      is implemented but only exercised by a real Actions dispatch
+      `$GITHUB_STEP_SUMMARY` is unset (true for every local run); **confirmed
+      rendering with the correct SHA256 on the real dispatch** (checked
+      directly in the Actions UI, since the downloaded step-log zip doesn't
+      include the job summary page)
 
 **Verification:**
 - [x] `jq .` the file from a downloaded artifact — done locally (no `gh` auth
@@ -464,10 +466,35 @@ to rediscover.
 - [x] The build is provably described — `build-info.json`, verified valid and
       mostly-deterministic, with the one exception named rather than hidden
 
-**Not yet done, deliberately left for a real dispatch:** confirming
-`$GITHUB_STEP_SUMMARY` actually renders correctly on Actions, and grepping a
-real downloaded artifact's log for secret leakage the way Task 2+3's dispatch
-was checked. Recommended as the next step before Task 6.
+**Confirmed for real** on GitHub Actions, run
+[35516479808](https://github.com/wisogetnid/fp2-webserver/actions/runs/35516479808):
+
+- `verify` group passed cleanly — fingerprint match, `root:!` + `$6$`
+  confirmed, no host keys, all 7 known-conditional exports correctly logged as
+  `NOTE` (dangling, expected) rather than failing the build, and the whole
+  loop-mount check took **well under a second** with zero flakiness — the
+  offset/sizelimit fix that colima needed clearly isn't fighting anything on
+  the real runner
+- `provenance` wrote a valid, fully-populated `build-info.json`;
+  `repo_commit` correctly matched the dispatched commit (`0a1f3bd3...`)
+- Artifact file count went from 6 (Task 2+3's dispatch) to 7 — `build-info.json`
+  is included in the upload
+- No secret material anywhere in the log: `env:` block shows `***` for both
+  secrets, no raw key body found by grep
+- 125s wall-clock (3 billable minutes) — essentially unchanged from Task
+  2+3's 128s, confirming the added verify/provenance work costs almost nothing
+- `$GITHUB_STEP_SUMMARY` **confirmed rendering**, with the flashable image's
+  SHA256 printed — checked directly in the Actions UI (not visible in the
+  downloaded step-log zip, which is why it needed a separate look rather than
+  another dispatch)
+
+**Bonus finding — resolves part of the `boot.img` open question from Task 5:**
+comparing this run's manifest against the two local colima builds,
+`lk2nd.img`/`initramfs`/`vmlinuz`/the device tree blob hash **identically
+across all three builds, on two different platforms** (colima and
+`ubuntu-latest`) — genuinely, provenly deterministic. `boot.img` produced a
+*third* distinct hash here, ruling out "maybe it's colima" as an explanation.
+Its non-determinism is real and reproducible, just still not root-caused.
 
 ---
 
@@ -480,26 +507,40 @@ rots. Keep `Dockerfile.pmbootstrap-dev` (documented contingency path and local
 fast loop) and `ci/lib/*`.
 
 **Acceptance criteria:**
-- [ ] One build pipeline in the repo, not two
-- [ ] `README.md` no longer points at `fp2_appliance_build_plan.md`, which does
+- [x] One build pipeline in the repo, not two — `ci/` now holds only
+      `build-image.sh`, `verify-image.sh`, `pmbootstrap-init-answers.py`, and
+      `lib/`; `.github/workflows/` holds only `build-image.yml`
+- [x] `README.md` no longer points at `fp2_appliance_build_plan.md`, which does
       not exist, and no longer describes the superseded plan
       (prometheus-node-exporter, Cloudflare, thermal tuning) that
-      `docs/ideas/fp2-appliance.md` explicitly rejects
-- [ ] `docs/experiments/01-pmbootstrap-in-ci.md` marked closed, pointing at the
-      pipeline, with the artifact-privacy note rewritten rather than deleted
-- [ ] The baked-key assumption checkbox in `docs/ideas/fp2-appliance.md` stays
+      `docs/ideas/fp2-appliance.md` explicitly rejects — replaced with pointers
+      to `docs/ideas/fp2-appliance.md`, the experiment doc, `ci/build-image.sh`,
+      `.github/workflows/build-image.yml`, and `tasks/plan.md`/`todo.md`
+- [x] `docs/experiments/01-pmbootstrap-in-ci.md` marked closed, pointing at the
+      pipeline, with the artifact-privacy note rewritten rather than deleted —
+      the rewrite explains *why* the note changed (base image now carries no
+      recoverable secret, per Decision 2) rather than just deleting the old
+      caveat, and explicitly does not extend that to the Wi-Fi PSK
+- [x] The baked-key assumption checkbox in `docs/ideas/fp2-appliance.md` stays
       **unchecked**, with a note that the key is now provably in the image but
       nothing has booted. Checking it would be exactly the "theatre" that doc
       warns about
-- [ ] Host-key and `sudo` findings recorded as facts in the MVP doc
+- [x] Host-key and `sudo` findings recorded as facts in the MVP doc — host-key
+      finding added to the Recommended Direction's access paragraph (with the
+      reflash-changes-host-key consequence named); the `sudo` finding was
+      already recorded during Task 2+3 in the account-password MVP Scope
+      bullet, cross-referenced rather than duplicated
 
 **Verification:**
-- [ ] `grep -rn "stage[1-4]" --include='*.sh' --include='*.yml' .` returns nothing
-- [ ] `grep -rn "fp2_appliance_build_plan" .` returns nothing
+- [x] `grep -rn "stage[1-4]" --include='*.sh' --include='*.yml' .` returns
+      nothing
+- [x] `grep -rn "fp2_appliance_build_plan" .` returns nothing (the only hits
+      are in this file's own task description, quoting the filename as part of
+      describing what needed removing — not a live reference)
 
 **Dependencies:** Task 5
 
-**Files likely touched:**
+**Files touched:**
 - `ci/stage*.sh` (deleted)
 - `.github/workflows/pmbootstrap-experiment.yml` (deleted)
 - `README.md`
@@ -508,15 +549,21 @@ fast loop) and `ci/lib/*`.
 
 **Estimated scope:** S
 
+**DONE.**
+
 ---
 
 ## Checkpoint: Complete
-- [ ] A dispatch produces a verified, described `fairphone-fp2` image with no
-      human input
-- [ ] No secret in the repo, no secret in the log, no recoverable secret in the
-      image — the last one enforced by a test
+- [x] A dispatch produces a verified, described `fairphone-fp2` image with no
+      human input — run
+      [35516479808](https://github.com/wisogetnid/fp2-webserver/actions/runs/35516479808):
+      `verify` passed cleanly, `build-info.json` written and valid,
+      `$GITHUB_STEP_SUMMARY` confirmed rendering with the correct SHA256
+- [x] No secret in the repo, no secret in the log, no recoverable secret in the
+      image — the last one enforced by a test (`ci/verify-image.sh`, run for
+      real, both the positive and negative case)
 - [ ] Human has reviewed before iteration 2 (Wi-Fi PSK, the `fp2-server` aport)
-      begins
+      begins — all six tasks in this plan are now done; this box is yours
 
 **Not claimed by this iteration:** that the image boots, joins Wi-Fi, or is
 reachable over SSH. That is the next assumption on the MVP list and it needs

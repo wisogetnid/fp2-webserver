@@ -37,6 +37,18 @@ image has no shelf life. Public ingress comes later via a Pinggy tunnel on a pai
 tier with a custom domain, attractive here precisely because it is driven over
 plain SSH: no ARM binary to source, no packaging risk on armv7.
 
+**Confirmed as fact, not assumed:** the image bakes no SSH *host* key at
+build time — verified against pmbootstrap and openssh source (no host-key
+logic in pmbootstrap; Alpine's `sshd.initd` generates them in `start_pre` via
+`ssh-keygen -A`, guarded on the files not existing) and asserted on every
+build by `ci/verify-image.sh`. Host keys are per-device, generated at first
+boot, so a reflash changes the host key and `ssh` will warn about it — a
+routine annoyance given reflash is the accepted recovery path, not a design
+flaw. Separately, `postmarketos-base-sudo` ships `%wheel ALL=(ALL) ALL` with
+no `NOPASSWD`, and root is locked at install time — see the account-password
+bullet under MVP Scope for why the password is a real secret rather than a
+discarded value.
+
 ## Key Assumptions to Validate
 
 - [x] **`pmbootstrap` can run fully non-interactively in GitHub Actions** — write a
@@ -52,6 +64,15 @@ plain SSH: no ARM binary to source, no packaging risk on armv7.
 - [ ] **A baked key + `UI=none` yields a reachable box with zero physical
       interaction** — flash, then SSH in without ever looking at the screen. This is
       the assumption that dissolves the current blocker.
+      **Deliberately left unchecked.** Iteration 1's `ci/verify-image.sh` now
+      proves, on every build, that the baked key is genuinely in the image —
+      by fingerprint, not inferred from a log line's absence (see
+      `tasks/plan.md` Decision 6/7). What it cannot prove is the other half of
+      this assumption: that a flashed device actually boots, brings up
+      networking, and answers SSH with zero physical interaction. Nothing has
+      booted yet. Checking this box on build-time evidence alone would be
+      exactly the "theatre" the next assumption below warns against — it stays
+      open until a real flash happens.
 - [ ] **Building the same aport for `qemu-amd64` in CI catches real config errors**
       — deliberately break `nginx.conf` and confirm CI goes red. If it doesn't, the
       test is theatre.

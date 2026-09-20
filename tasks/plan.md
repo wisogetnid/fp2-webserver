@@ -277,12 +277,39 @@ against the loop-mounted image, not in a closing `ls`.
       (`ci/verify-image.sh`, run for real)
 - [x] The build is provably described (`build-info.json`, verified valid and
       mostly — not entirely — deterministic, with the exception named)
-- [ ] Not yet confirmed for real: `$GITHUB_STEP_SUMMARY` rendering and a
-      downloaded-log secret-leak grep, both requiring a real dispatch — same
-      pattern as Task 2+3, recommended as the next step
+- [x] Confirmed for real on GitHub Actions (run
+      [35516479808](https://github.com/wisogetnid/fp2-webserver/actions/runs/35516479808)):
+      `verify` group passed cleanly (fingerprint match, `root:!`/`$6$`, no host
+      keys, all 7 known-conditional exports correctly noted as dangling, took
+      well under a second — no colima flakiness at all on the real runner);
+      `provenance` wrote a valid, fully-populated `build-info.json`; artifact
+      upload went from 6 files to 7 (build-info.json now included); no secret
+      material anywhere in the log (`env:` block masked, no raw key body
+      found); `$GITHUB_STEP_SUMMARY` confirmed rendering with the flashable
+      image's SHA256, checked directly in the Actions UI (not visible in the
+      downloaded step-log zip, which is why it needed a separate look)
+- [x] **Cross-platform confirmation of the `boot.img` finding:** its sha256 from
+      this real run is a *third* distinct value, different from both local
+      colima builds — while `lk2nd.img`/`initramfs`/`vmlinuz`/the device tree
+      blob hash **identically across all three builds, on two different
+      platforms**. This rules out "maybe it's colima" — `boot.img`'s
+      non-determinism is a real, reproducible property of the build itself,
+      still unexplained
 
-### Phase 3: Retire the spike
-- [ ] Task 6: Remove the experiment scripts and workflow, update the docs
+### Phase 3: Retire the spike — DONE
+- [x] Task 6: Remove the experiment scripts and workflow, update the docs
+
+  `ci/stage1-smoke.sh` … `ci/stage4-install.sh` and
+  `.github/workflows/pmbootstrap-experiment.yml` deleted; `Dockerfile.pmbootstrap-dev`
+  and `ci/lib/*` kept. README, the experiment doc, and the MVP doc all updated —
+  the experiment doc's artifact-privacy note rewritten to explain that the base
+  image now carries no recoverable secret (so that specific note is moot) without
+  extending that to the still-pending Wi-Fi PSK question. The baked-key assumption
+  in `docs/ideas/fp2-appliance.md` stays deliberately unchecked: the key is
+  provably in the image, but nothing has booted yet.
+
+**Iteration 1: all six tasks done.** Checkpoint: Complete (see `tasks/todo.md`)
+— awaiting your review before iteration 2 (Wi-Fi PSK, `fp2-server` aport) starts.
 
 ## Risks and Mitigations
 
@@ -323,11 +350,13 @@ against the loop-mounted image, not in a closing `ls`.
 
 ## Open Questions
 
-1. **Neither secret exists yet.** `secrets.SSH_PUBLIC_KEY` and
-   `secrets.DEVICE_USER_PASSWORD` must be created before the workflow can run
-   green. Use a **dedicated** FP2 key with a **neutral comment**, not a personal
-   one: the comment is baked into `authorized_keys` inside the image, and
-   `ssh-keygen -l` prints it into the build log, where Actions does not mask it.
+1. ~~**Neither secret exists yet.**~~ **Resolved:** both
+   `secrets.SSH_PUBLIC_KEY` and `secrets.DEVICE_USER_PASSWORD` have been
+   created and confirmed working across two real dispatches (runs
+   [35510817366](https://github.com/wisogetnid/fp2-webserver/actions/runs/35510817366)
+   and
+   [35516479808](https://github.com/wisogetnid/fp2-webserver/actions/runs/35516479808)),
+   both green.
 2. **Deferred to iteration 2, flagged now because it is load-bearing:** it is
    unresolved whether a `UI=none` image has `nftables` at all. Nothing in
    `postmarketos-base`'s depends pulls it in, and `postmarketos-base-nftables`

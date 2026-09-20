@@ -1,9 +1,20 @@
 # Experiment 01 — Can `pmbootstrap` run non-interactively in GitHub Actions?
 
-**Status:** PASSED — all four stages succeeded for real on GitHub Actions (run
+**Status:** PASSED and **CLOSED** — all four stages succeeded for real on
+GitHub Actions (run
 [35466878642](https://github.com/wisogetnid/fp2-webserver/actions/runs/35466878642),
 2026-09-19). Decision rule: **implement the MVP as written.**
 **Blocks:** everything in [`../ideas/fp2-appliance.md`](../ideas/fp2-appliance.md)
+
+**This experiment's own scripts (`ci/stage1-smoke.sh` … `ci/stage4-install.sh`,
+`.github/workflows/pmbootstrap-experiment.yml`) have been retired.** The real
+build pipeline promoted from their findings now lives in
+[`ci/build-image.sh`](../../ci/build-image.sh) and
+[`.github/workflows/build-image.yml`](../../.github/workflows/build-image.yml),
+tracked as Iteration 1 in [`tasks/plan.md`](../../tasks/plan.md). This document
+stays as the historical record of *how* that pipeline's design was arrived
+at — the stage scripts it describes below no longer exist in the repo, and
+should be read as "what proved the direction," not "what to run."
 
 ## Why this is first
 
@@ -421,18 +432,32 @@ pmbootstrap-in-CI issue.
 - Artifact privacy: an unauthenticated request to the GitHub API for this repo
   returned 404 (consistent with a private repository — GitHub returns 404
   rather than 403 for private repos to keep their existence from leaking to
-  unauthorized requests). **Confirm this directly in the repo's Settings before
-  treating it as certain** — this is inferred from one indirect signal, not
-  read from the setting itself, and the MVP's actual Wi-Fi PSK must not ship
-  until that's confirmed.
+  unauthorized requests). This was flagged here as needing direct confirmation
+  before any real secret went near the workflow, since "private repo" was only
+  inferred from an indirect signal.
+
+  **Rewritten, not deleted, once Iteration 1 actually shipped:** rather than
+  chase that confirmation, the real pipeline sidesteps the question for the
+  base image specifically. It bakes no recoverable secret into the image at
+  all — root locked, a high-entropy user password from a repository secret,
+  no build-time SSH host keys (see `tasks/plan.md` Decision 2, and
+  `ci/verify-image.sh`, which asserts this on every build rather than assuming
+  it) — so artifact visibility stops being load-bearing for *this* artifact.
+  Artifacts are still kept private as defence in depth, and this does **not**
+  extend to the Wi-Fi PSK: that is a genuinely sensitive value the one-pager
+  defers to iteration 2, and confirming the repo's actual visibility setting
+  directly is still a real prerequisite before that PSK goes anywhere near a
+  workflow.
 
 ## Outcome and decision
 
 **All stages passed.** Per the Decision Rule table above: **the direction
 holds — implement the MVP as written.**
 
-The one open item is confirming the repo is actually private (see above) before
-any real secret (the Wi-Fi PSK, a real SSH key) goes anywhere near this
-workflow — everything tested here used throwaway values (`throwaway-experiment-pw`,
-a freshly generated SSH keypair) specifically so a public artifact during
-experimentation would cost nothing.
+Everything tested here used throwaway values (`throwaway-experiment-pw`, a
+freshly generated SSH keypair) specifically so a public artifact during
+experimentation would cost nothing. Iteration 1 (`tasks/plan.md`) picked this
+up and replaced the throwaway identity with a real one from repository
+secrets — see the rewritten note above for how it also closed the
+artifact-privacy question for the base image, and what it deliberately did
+not close (the Wi-Fi PSK, still pending for iteration 2).
