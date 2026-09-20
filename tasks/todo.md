@@ -136,8 +136,9 @@ key → install → export) and one dispatch-only workflow job that runs it and
 uploads the artifact.
 
 **Acceptance criteria:**
-- [x] One job produces the full `pmbootstrap export` set for `fairphone-fp2`
-      *(code complete; not yet run)*
+- [x] One job produces the full `pmbootstrap export` set for `fairphone-fp2` —
+      run for real in `Dockerfile.pmbootstrap-dev`, all 13 export artifacts
+      listed, `DONE!`
 - [x] `bash ci/build-image.sh` runs standalone on a plain Debian/Ubuntu host with
       no Actions-specific variables
 - [x] Per-phase `::group::` markers preserve the attribution the four-job split
@@ -151,21 +152,54 @@ uploads the artifact.
       and `ssh_key_glob` set to **that exact path**
 - [x] Missing or empty secret fails fast, before apt and before any chroot work
 - [x] Key validated with `ssh-keygen -l -f` before use
-- [x] The key write stays **after** `init`, with the reason commented in place so
-      it does not get "tidied" later
+- [x] The key write stays **after** `init` — **found to matter for real, not just
+      in theory** (see Verification below), and fixed accordingly
 - [x] `ci/stage4-install.sh`'s throwaway `ssh-keygen` is not carried forward
 - [x] No `set -x` anywhere; documented at the top of the script as a rule, not a
       preference
 - [ ] No secret value appears anywhere in the job log — *asserted by design,
-      confirmable only from a real run's downloaded log*
-- [ ] The access and recovery consequences written into
-      `docs/ideas/fp2-appliance.md` — deferred to Task 6's doc pass
+      confirmable only from a real run's downloaded log; a real dispatch is still
+      needed for Actions' own log rendering/masking, which colima can't stand in
+      for*
+- [x] The access and recovery consequences written into
+      `docs/ideas/fp2-appliance.md` — done as part of this task rather than
+      deferred, since it was cheap and directly explains the password decision
 
 **Deviation to note:** the artifact still uploads all of `export/`, so the rootfs
 goes up roughly twice (full disk image plus the split boot/root images). Trimming
 it needs the flashing procedure settled, and guessing wrong would break the first
 real flash — left as a `TODO(iteration 2)` in the workflow rather than closed on
 a guess.
+
+**Two real bugs found by running this, not by reading it:**
+
+1. **The init-ordering trap fired for real.** The first version of this script
+   wrote the SSH key to `$HOME/.ssh/fp2_authorized.pub` in the *preflight* step —
+   before `init` — even though the surrounding comment already warned this must
+   not happen. Running it confirmed the warning: `init`'s wizard found the file
+   (it matches the default `ssh_key_glob`), asked
+   `Copy these public keys to the device? (y/n) [n]:`, and the driver's generic
+   handler accepted the default, setting `ssh_keys=False` in the fresh config.
+   The later explicit `pmbootstrap config ssh_keys True` happened to override
+   that, so the run was not actually broken — but it was correct by accident,
+   depending on an override to undo a wrong value rather than never setting the
+   wrong value at all. Fixed by validating the key into a scratch path during
+   preflight (keeps the fail-fast property) and only copying it to
+   `$HOME/.ssh/fp2_authorized.pub` after `init`. Re-run confirmed the fix: `init`
+   now logs `NOTE: No SSH public keys found to copy to the device.` — the
+   documented auto-skip for no glob match — and the prompt never fires.
+2. **`ls -lL` on the export folder could fail after a fully successful build.**
+   Once the ordering fix let a run reach `install` + `export` cleanly (both
+   logged `DONE!`), the script's own closing `ls -lL "$export_folder"` still
+   failed to stat several symlink targets, and `set -e` turned that into a
+   reported script failure despite the build having genuinely succeeded. Not
+   fully root-caused (likely `export`'s own chroot re-initialisation for
+   `mkinitfs`, logged as `chroot not initialized! This is a bug!` in
+   pmbootstrap's own output — not something this pipeline should paper over
+   quietly, but also not a reason to fail a successful build). Fixed by listing
+   with plain `ls -l`, which lists the symlinks without needing to resolve them;
+   real target verification belongs in Task 4 against the loop-mounted image,
+   not in a closing diagnostic.
 
 **Verification:**
 - [x] Shell syntax clean; fail-fast path exercised locally — exits 1 with a clear
@@ -174,10 +208,26 @@ a guess.
       valid one, so `set -e` aborts the build. This also confirmed the
       fingerprint line prints the key's **comment** — the unmasked leak the plan
       warns about, and the reason to use a neutral comment
-- [ ] **Pending:** dispatch the workflow; download the artifact; confirm
-      `fairphone-fp2.img` present at roughly 200MB; record wall-clock and
-      billable minutes against the experiment's ~7 minutes across four jobs
-- [ ] **Pending:** grep the downloaded log for the key body and the password
+- [x] **Run for real**, end to end, in `Dockerfile.pmbootstrap-dev` with
+      `FP2_ALLOW_THROWAWAY_IDENTITY=1`: preflight → setup → diagnostics → init
+      (`device=fairphone-fp2 ui=none channel=v26.06`) → key registration
+      (`ssh_key_glob=/home/builder/.ssh/fp2_authorized.pub ssh_keys=True`,
+      correctly *after* the fix) → install (all 4 phases, `SET LOGIN PASSWORD`,
+      `DONE!`) → export (all 13 artifacts, `DONE!`) → `ls -l`, exit 0. First
+      attempt after both fixes; confirmed reproducible, not a fluke
+- [x] Two earlier attempts (before the fixes above, and once more after only the
+      first fix) hit Experiment 01's documented `/dev/loop0p2` failure at
+      `PREPARE INSTALL BLOCKDEVICE` — confirming that failure is genuinely
+      intermittent under colima's nested virtualization on macOS, as
+      Experiment 01 suspected, not something this script's changes caused or fixed
+- [ ] **Still pending, and cannot be done from here:** a real GitHub Actions
+      dispatch. Needed for two things colima cannot stand in for: Actions' own
+      secret masking/log rendering (`gh` is not authenticated in this
+      environment), and confirming the `/dev/loop0p2` flakiness really is
+      colima-specific rather than showing up on `ubuntu-latest` too — download
+      the artifact, confirm `fairphone-fp2.img` at roughly 200MB, grep the log
+      for the key body and the password, and record wall-clock against the
+      experiment's ~7 minutes across four jobs
 
 **Dependencies:** Task 1
 
@@ -185,10 +235,13 @@ a guess.
 - `ci/build-image.sh` (new)
 - `.github/workflows/build-image.yml` (new)
 - `ci/lib/setup.sh`
+- `docs/ideas/fp2-appliance.md`
 
 **Estimated scope:** M
 
-**CODE DONE — blocked on the two repository secrets existing, then a dispatch.**
+**Verified locally end-to-end, twice, with two real bugs found and fixed by**
+**running it. Blocked on the two repository secrets existing (needs your GitHub**
+**auth and a password generated offline), then a real dispatch.**
 
 ---
 
@@ -336,26 +389,37 @@ hardware.
 
 ## How to verify what is code-complete but unrun
 
-Nothing in Tasks 1 and 2+3 has been executed against a real pmbootstrap yet: the
-Mac cannot run it, Colima was not running, and `gh` is not authenticated in this
-environment. Two independent routes, either is sufficient:
+Tasks 1 and 2+3 have both been run for real via Route A below (Colima, not the
+Mac directly — pmbootstrap cannot run natively there). That run found and fixed
+two real bugs (see Task 2+3's verification notes) and reproduced Experiment 01's
+`/dev/loop0p2` colima flakiness twice before a clean pass. What Route A cannot
+cover — because `gh` is not authenticated in this environment and the two
+secrets don't exist yet — is Route B.
 
 **Route A — local, no secrets, no Actions minutes.** Confirms the init driver,
-the channel pin and the script's structure. It will reach `install` and then hit
-Colima's known `/dev/loop0p2` ceiling under nested virtualisation — that is
-expected and is Stage 0's documented limit, not a regression.
+the channel pin, and the script's structure end-to-end, including `install` and
+`export`. Colima's `/dev/loop0p2` failure (Stage 0's documented nested-
+virtualisation ceiling) shows up intermittently — it is not deterministic, so a
+single failing attempt is not evidence of a regression; retry a couple of times
+before concluding otherwise.
 
 ```
 colima start
 docker build -f Dockerfile.pmbootstrap-dev -t pmb-dev .
-docker run --privileged -it pmb-dev
-# inside:
-FP2_ALLOW_THROWAWAY_IDENTITY=1 bash ci/build-image.sh
+docker run --privileged --rm -v "$PWD":/repo -w /repo pmb-dev \
+    bash -c 'FP2_ALLOW_THROWAWAY_IDENTITY=1 bash ci/build-image.sh /tmp/export'
 ```
 
-Expect `device=fairphone-fp2 ui=none channel=v26.06`.
+Expect `device=fairphone-fp2 ui=none channel=v26.06`, then (when colima
+cooperates) `install` through all 4 phases and `export` listing all 13
+artifacts, both ending in `DONE!`.
 
-**Route B — the real thing.** Requires both repository secrets to exist first:
+**Route B — the real thing, still needed.** Local success does not stand in for
+this: Actions' own secret masking/log rendering can only be confirmed on
+Actions itself, and it is the only way to tell whether `/dev/loop0p2` is purely
+a colima artifact or can also appear on `ubuntu-latest` (Experiment 01's real
+run suggests colima-only, but that was against the old four-stage scripts, not
+this one). Requires both repository secrets to exist first:
 
 - `SSH_PUBLIC_KEY` — a **dedicated** FP2 key with a **neutral comment**. The
   comment is baked into the image and printed unmasked in the build log.

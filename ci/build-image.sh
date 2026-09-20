@@ -15,7 +15,13 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 export_folder="${1:-$PWD/export}"
+# Where the key ultimately needs to live for pmbootstrap to find it - but NOT
+# written there until after init (see the ordering note above "init (device,
+# ui, channel)" below). A staging copy is validated here instead, specifically
+# so it never matches pmbootstrap's default ssh_key_glob (~/.ssh/*.pub) while
+# init's wizard is running.
 key_path="$HOME/.ssh/fp2_authorized.pub"
+key_staging="$(mktemp -d)/fp2_pending_key.pub"
 
 group() { [ -n "${GITHUB_ACTIONS:-}" ] && echo "::group::$*" || echo "--- $* ---"; }
 endgroup() { [ -n "${GITHUB_ACTIONS:-}" ] && echo "::endgroup::" || true; }
@@ -52,17 +58,17 @@ if [ -z "${FP2_SSH_PUBKEY:-}" ] || [ -z "${FP2_USER_PASSWORD:-}" ]; then
     fi
 fi
 
-# Written, not echoed. printf rather than echo, and never as a command argument.
+# Validated here, in a scratch location - NOT yet at $key_path. Written, not
+# echoed: printf rather than echo, and never as a command argument.
 umask 077
-mkdir -p "$HOME/.ssh"
-printf '%s\n' "$FP2_SSH_PUBKEY" > "$key_path"
+printf '%s\n' "$FP2_SSH_PUBKEY" > "$key_staging"
 
 # Validates the key and prints its fingerprint - safe to log, and it fails here
 # on a malformed secret rather than after a two-minute build. Note the
 # fingerprint line includes the key's comment, which is not masked by Actions:
 # use a dedicated key with a neutral comment.
 echo "SSH public key to be baked in:"
-ssh-keygen -l -f "$key_path"
+ssh-keygen -l -f "$key_staging"
 
 endgroup
 
@@ -86,19 +92,33 @@ fi
 endgroup
 
 # ---------------------------------------------------------------------------
-# init MUST run before the key is registered.
-#
-# If a key is already visible to pmbootstrap when the wizard runs, its SSH-keys
-# confirm prompt starts firing, and the driver's generic handler answers with a
-# blank line - accepting the default, which is config.ssh_keys, which is False
-# on a first run. That yields a silently keyless image with exit 0: the same
-# failure shape as the qemu-amd64 near-miss in Experiment 01. Do not move this.
+# init MUST run before the key reaches ~/.ssh. See "register ssh key" below for
+# why - the short version is: the key stays in $key_staging (outside pmbootstrap's
+# default ssh_key_glob) until after this step, on purpose, and that was found to
+# matter by actually hitting it, not just by reasoning about it.
 # ---------------------------------------------------------------------------
 group "init (device, ui, channel)"
 source ci/lib/init.sh
 endgroup
 
 group "register ssh key"
+# Only now does the key reach $HOME/.ssh - a location pmbootstrap's default
+# ssh_key_glob (~/.ssh/*.pub) would have matched had it existed during init.
+# This was verified to matter, not just theorised: an earlier version of this
+# script staged the key at $key_path before init, and the wizard's SSH-keys
+# confirm prompt fired ("Copy these public keys to the device? (y/n) [n]"),
+# with our driver's generic handler accepting the default "n" - setting
+# ssh_keys=False inside the fresh config. The explicit `config ssh_keys True`
+# below happened to override that stale value, but relying on an override to
+# fix a value that should never have been set wrong is exactly the kind of
+# thing that breaks quietly if this step is ever "simplified" away. Keeping the
+# key out of ~/.ssh until this point removes the dependency on the override
+# entirely: with no matching file, init's SSH-keys prompt does not fire at all
+# (see Experiment 01's documented conditional-prompt behaviour).
+umask 077
+mkdir -p "$HOME/.ssh"
+cp "$key_staging" "$key_path"
+
 # Point at this exact file. The default glob is ~/.ssh/*.pub, which would sweep
 # in any other public key present on the host.
 pmbootstrap config ssh_key_glob "$key_path"
@@ -124,5 +144,16 @@ echo "--- disk after install ---"
 df -h
 pmbootstrap export "$export_folder"
 echo "Exported to $export_folder"
-ls -lL "$export_folder"
+
+# `-l`, not `-lL`: pmbootstrap export writes symlinks (not copies), and this is
+# a listing, not a correctness check - it must not need to resolve them.
+# Verified by running this for real: right after a build that completed both
+# install and export cleanly (both logged DONE!), `ls -lL` still failed to stat
+# several of these symlinks' targets - almost certainly `export` re-initialising
+# the rootfs chroot for mkinitfs as a separate pmbootstrap invocation ("chroot
+# not initialized! This is a bug!" appears in its own log), not a real problem
+# with the export. Under `set -e` that turned a genuinely successful build into
+# a reported script failure. Real target verification belongs in
+# ci/verify-image.sh (Task 4), against the loop-mounted image, not here.
+ls -l "$export_folder"
 endgroup

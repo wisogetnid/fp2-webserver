@@ -76,6 +76,18 @@ plain SSH: no ARM binary to source, no packaging risk on armv7.
   `pmbootstrap install --password`/`config ssh_keys` inputs — never written to
   a file that gets `git add`ed. Only the resulting **image artifact** needs to
   stay private (see above); the repo and its source do not need to.
+- **The account password is a secret, not a discarded value.** `pmbootstrap
+  install --password` is mandatory — pmbootstrap has no non-interactive path
+  that skips it — and `postmarketos-base-sudo` ships `%wheel ALL=(ALL) ALL`
+  with no `NOPASSWD`, with root locked by the same install step. A password
+  nobody knows would therefore mean no `sudo`, no `apk add`, no
+  `rc-service restart`, and no serial or framebuffer console recovery (the FP2
+  has both), leaving reflash as the only way back in. Generated 32 random bytes
+  once, offline, kept in a password manager with a copy in
+  `secrets.DEVICE_USER_PASSWORD` — every recovery path stays open, and the
+  baked `$6$` hash is exactly as unattackable as a discarded one would have
+  been. GitHub Actions secrets are write-only, so the password manager copy is
+  the source of truth, not the GitHub UI.
 - The `fp2-server` APK: nginx, `sshd` with `authorized_keys` and password auth
   disabled, Avahi, `UI=none`.
 - A `content-sync` OpenRC oneshot: `curl` + `tar` from a raw tarball URL,

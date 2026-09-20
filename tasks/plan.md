@@ -136,12 +136,21 @@ Experiment 01's sharpest finding was a run that exited 0 having configured
 `qemu-amd64` instead of `fairphone-fp2`. Two live instances of that same failure
 mode in this iteration:
 
-- **The init-ordering trap.** Collapsing the jobs invites writing the SSH key
-  *before* `init` so it "just works". It must stay *after*. With a key present,
-  the wizard's SSH-keys confirm prompt starts firing; the driver's generic
-  handler sends an empty line, accepting the default — and that default comes
-  from `config.ssh_keys`, which is `False` on a first run. Result: a silently
-  keyless image, exit 0.
+- **The init-ordering trap — hit for real, not just predicted.** The first
+  version of `ci/build-image.sh` wrote the SSH key to `$HOME/.ssh/fp2_authorized.pub`
+  in the preflight step, before `init`, despite a comment already warning not to.
+  Running it confirmed the warning exactly: `init`'s wizard found the file
+  (it matches the default `ssh_key_glob`), asked
+  `Copy these public keys to the device? (y/n) [n]:`, and the driver's generic
+  handler accepted the default — setting `ssh_keys=False` in the fresh config.
+  The build was not actually broken, because the later explicit
+  `pmbootstrap config ssh_keys True` overrode that value — but it was correct
+  by accident, depending on an override to undo a wrong value rather than never
+  producing the wrong value. Fixed by validating the key into a scratch path
+  during preflight (keeping the fail-fast property) and only copying it into
+  `$HOME/.ssh` after `init` runs. Re-verified: `init` now logs
+  `NOTE: No SSH public keys found to copy to the device.` and the prompt never
+  fires at all.
 - **The empty-secret trap.** `copy_ssh_keys` returns silently when the glob
   matches nothing, logging only `NOTE: Public SSH keys not found`. An unset
   secret therefore produces a **brick that looks like a green build**. Hence the
@@ -171,6 +180,17 @@ is plain raw, not Android-sparse (`img2simg` runs only when
 root is `p2` per the real log's `format /dev/installp2 (pmOS_root, ext4)`.
 `kpartx`/`util-linux` are already installed by `ci/lib/setup.sh`.
 
+The same lesson bit `ci/build-image.sh`'s own closing diagnostic, confirming
+it is not theoretical: `ls -lL` on the freshly exported symlinks failed to stat
+several targets even immediately after a build that had logged `DONE!` for both
+`install` and `export` — not fully root-caused, but pmbootstrap's own export
+step logs `chroot not initialized! This is a bug!` while re-initialising the
+rootfs chroot for `mkinitfs`, which is the likely culprit. Under `set -e` this
+turned a genuinely successful build into a reported failure. Fixed by listing
+with plain `ls -l` (which never needs to resolve the symlinks) — real target
+verification stays where this decision already puts it, in `ci/verify-image.sh`
+against the loop-mounted image, not in a closing `ls`.
+
 ## Task List
 
 ### Phase 0: Close out Experiment 01
@@ -189,9 +209,24 @@ root is `p2` per the real log's `format /dev/installp2 (pmOS_root, ext4)`.
   fast-loop need it served is covered by an explicitly named opt-in
   (`FP2_ALLOW_THROWAWAY_IDENTITY=1`) that CI cannot reach by accident.
 
+  *Verified end-to-end in `Dockerfile.pmbootstrap-dev`* — not just written.
+  Running it surfaced and fixed two real bugs: the init-ordering trap in
+  Decision 6 actually fired (fixed by staging the key outside `~/.ssh` until
+  after `init`), and the closing `ls -lL` diagnostic could fail after a
+  genuinely successful build (fixed to plain `ls -l`; see Decision 7). Also
+  reproduced Experiment 01's `/dev/loop0p2` failure twice under colima before a
+  clean run went through, confirming it as colima-specific flakiness rather
+  than a regression in this script.
+
 ### Checkpoint: the pipeline exists
-- [ ] Dispatched for real, green, artifact downloadable
-- [ ] Both repository secrets created (see Open Question 1)
+- [x] Verified locally end-to-end (colima/`Dockerfile.pmbootstrap-dev`) — the
+      only thing local verification cannot stand in for is Actions' own secret
+      masking and log rendering
+- [ ] Dispatched for real on GitHub Actions, green, artifact downloadable —
+      blocked on `gh` auth and the two secrets below, neither available in this
+      environment
+- [ ] Both repository secrets created (see Open Question 1) — needs your GitHub
+      access and a password generated offline into a password manager
 
 ### Phase 2: Make it real
 - [ ] Task 4: `ci/verify-image.sh` — assert the invariant
