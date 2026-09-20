@@ -22,7 +22,7 @@ sudo apt-get update -qq
 sudo apt-get install -y -qq \
     git ca-certificates sudo procps kpartx util-linux e2fsprogs \
     dosfstools parted rsync ccache tar unzip findutils gawk file \
-    xz-utils zstd openssl
+    xz-utils zstd openssl jq
 
 # Clone by tag (a shallow fetch of a bare SHA needs uploadpack.allowAnySHA1InWant,
 # which the server may not grant), then assert the resulting commit below - that

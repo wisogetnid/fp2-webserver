@@ -136,7 +136,22 @@ group "install"
 # log: setup_login_chpasswd_user_from_arg writes it to a temp file inside the
 # chroot, pipes it to chpasswd, and unlinks it before the image is copied
 # (pmb/install/_install.py:232-251).
-pmbootstrap install --password "$FP2_USER_PASSWORD"
+install_log="$(mktemp)"
+pmbootstrap install --password "$FP2_USER_PASSWORD" 2>&1 | tee "$install_log"
+
+# Cheap and immediate - catches the empty-secret trap (Decision 6) right here,
+# rather than waiting for ci/verify-image.sh's loop-mount check further down.
+# copy_ssh_keys() logs this exact line when ssh_keys=True but the glob matched
+# no files (pmb/install/_install.py) - a real dispatch producing a green build
+# with no way to log into it is exactly the brick this pipeline exists to
+# prevent. Note this does NOT catch ssh_keys=False (that path returns before
+# logging anything at all) - the fingerprint check in verify-image.sh is the
+# assertion that covers both failure modes; this is only the earlier tripwire.
+if grep -q "Public SSH keys not found" "$install_log"; then
+    echo "ERROR: pmbootstrap logged 'Public SSH keys not found' during install." >&2
+    echo "  The built image has no way to be logged into." >&2
+    exit 1
+fi
 endgroup
 
 group "export"
@@ -156,4 +171,78 @@ echo "Exported to $export_folder"
 # a reported script failure. Real target verification belongs in
 # ci/verify-image.sh (Task 4), against the loop-mounted image, not here.
 ls -l "$export_folder"
+endgroup
+
+group "verify"
+bash ci/verify-image.sh "$export_folder" "$key_path"
+endgroup
+
+group "provenance"
+# build-info.json describes what was actually built - it is provenance, not a
+# reproducibility guarantee. pmaports is cloned at whatever the channel branch's
+# HEAD was at build time, and Alpine mirror package versions float, so two
+# builds from the same repo commit can still differ; this manifest is what
+# makes that drift visible instead of invisible (tasks/plan.md Decision 4).
+#
+# --shallow-initial-clone (ci/pmbootstrap-init-answers.py) means the pmaports
+# clone has no history beyond this commit - recording pmaports_commit works,
+# but a future PMAPORTS_REV pin would need to drop that flag or explicitly
+# fetch the target revision first. Noted here so it isn't rediscovered.
+pmaports_commit="$(git -C "$aports" rev-parse HEAD)"
+repo_commit="$(git rev-parse HEAD)"
+built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+# sha256 per exported file, keyed by name relative to $export_folder. Computed
+# from the resolved (symlink-following) target, over whatever is actually
+# present - a known-dangling conditional export (see ci/verify-image.sh) simply
+# has no entry here, which is itself an accurate description of the build.
+sha_json="$(
+    (cd "$export_folder" && find . -mindepth 1 -not -type d -exec sha256sum {} \; 2>/dev/null) \
+        | awk '{hash=$1; $1=""; sub(/^[ \t]+/, ""); sub(/^\.\//, ""); print hash"\t"$0}' \
+        | jq -Rn '[inputs | select(length > 0) | split("\t") | {(.[1]): .[0]}] | add // {}'
+)"
+
+jq -n \
+    --arg pmbootstrap_version "$PMBOOTSTRAP_VERSION" \
+    --arg pmbootstrap_commit "$actual_commit" \
+    --arg pmaports_commit "$pmaports_commit" \
+    --arg channel "$channel" \
+    --arg device "$device" \
+    --arg ui "$ui" \
+    --arg repo_commit "$repo_commit" \
+    --arg built_at "$built_at" \
+    --argjson sha256 "$sha_json" \
+    '{
+        pmbootstrap_version: $pmbootstrap_version,
+        pmbootstrap_commit: $pmbootstrap_commit,
+        pmaports_commit: $pmaports_commit,
+        channel: $channel,
+        device: $device,
+        ui: $ui,
+        repo_commit: $repo_commit,
+        built_at: $built_at,
+        sha256: $sha256
+    }' > "$export_folder/build-info.json"
+echo "wrote $export_folder/build-info.json"
+jq . "$export_folder/build-info.json"
+
+# GITHUB_STEP_SUMMARY is Actions-only and unset elsewhere - this must still be
+# a no-op standalone (Decision 5), so guard it rather than assume it exists.
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    # -m, not -f: readlink -f returns non-zero (and under `set -e` silently
+    # kills the script with no error message) if any part of the target chain
+    # doesn't exist - found by hitting exactly that failure mode against a
+    # different symlink in ci/verify-image.sh's exported-files check. By this
+    # point verify has already confirmed fairphone-fp2.img resolves and is
+    # non-empty, so this is defence in depth, not a live risk here.
+    flashable_img="$(readlink -m "$export_folder/fairphone-fp2.img")"
+    img_sha256="$(sha256sum "$flashable_img" | awk '{print $1}')"
+    {
+        echo "### fairphone-fp2 image"
+        echo
+        echo "\`fairphone-fp2.img\` SHA256: \`$img_sha256\`"
+        echo
+        echo "Check this against the downloaded file before flashing."
+    } >> "$GITHUB_STEP_SUMMARY"
+fi
 endgroup

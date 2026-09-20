@@ -174,11 +174,27 @@ order to inspect it.
 mounted install blockdevice, and `copy_files_from_chroot` deliberately skips
 `home`. The rootfs chroot never has the file, on a perfectly good build.
 
-Correct: `losetup -Pfr` the exported image and mount `p2` read-only. The image
-is plain raw, not Android-sparse (`img2simg` runs only when
-`deviceinfo.flash_sparse == "true"`, which fp2's deviceinfo does not set), and
-root is `p2` per the real log's `format /dev/installp2 (pmOS_root, ext4)`.
-`kpartx`/`util-linux` are already installed by `ci/lib/setup.sh`.
+Correct, in principle: mount partition 2 read-only. The image is plain raw, not
+Android-sparse (`img2simg` runs only when `deviceinfo.flash_sparse == "true"`,
+which fp2's deviceinfo does not set), and root is `p2` per the real log's
+`format /dev/installp2 (pmOS_root, ext4)`. `kpartx`/`util-linux`/`parted` are
+already installed by `ci/lib/setup.sh`.
+
+**The originally planned mechanism — `losetup -Pfr` then `mount ${loop}p2` —
+does not work reliably, found by hitting it while implementing Task 4, not by
+reasoning about it.** Under colima's nested virtualization, `-P` created the
+base loop device fine, but the kernel's `p2` partition sub-node was not
+reliably openable (`fsconfig() failed: /dev/loop0p2: Can't open blockdev`) —
+the exact same class of limitation this doc already documents for
+pmbootstrap's own install. `partprobe`, the standard fix for a stale partition
+scan, did not help, because the sub-node genuinely couldn't be created, not
+merely not-yet-scanned. The actual fix: read partition 2's byte offset and
+size directly from the partition table (`parted -s "$img" unit B print`,
+already confirmed to have no `sfdisk` fallback needed) and bind a loop device
+straight to that byte range with `losetup --offset --sizelimit`, which needs
+no partition sub-node to exist at all. Verified against real mounted data
+(`authorized_keys`, `/etc/shadow`, `/etc/ssh/` all read correctly) before
+`ci/verify-image.sh` was finalized around it.
 
 The same lesson bit `ci/build-image.sh`'s own closing diagnostic, confirming
 it is not theoretical: `ls -lL` on the freshly exported symlinks failed to stat
@@ -229,11 +245,41 @@ against the loop-mounted image, not in a closing `ls`.
       experiment's ~7 across four jobs), no secret material anywhere in the log
 
 ### Phase 2: Make it real
-- [ ] Task 4: `ci/verify-image.sh` — assert the invariant
-- [ ] Task 5: Provenance manifest
+- [x] Task 4: `ci/verify-image.sh` — assert the invariant
 
-### Checkpoint: the image is trustworthy
-- [ ] The key is provably in the image; the invariant is provably enforced
+  *Verified locally, both directions.* Three real bugs found by running it, not
+  by reading the plan: `losetup -P` + `${loop}p2` is unreliable under colima
+  (fixed with `losetup --offset`/`--sizelimit`, reading the partition table
+  directly via `parted` — see Decision 7 update); the "each exported file must
+  be present" requirement was simply wrong (7 of 13 listed export names are
+  *permanently* dangling on this device, per `pmbootstrap export`'s own source —
+  fixed to require only the combined image, warn on the rest); and
+  `readlink -f` under `set -e` silently killed the script with no error message
+  the moment it hit a genuinely dangling symlink (fixed to `readlink -m`
+  throughout). Confirmed the fingerprint check correctly rejects a mismatched
+  key, and confirmed the read-only mount leaves the image byte-identical.
+
+- [x] Task 5: Provenance manifest
+
+  *Verified with two independent local builds, diffed.* All provenance fields
+  and the sha256 of `lk2nd.img`/`initramfs`/`vmlinuz`/the device tree blob were
+  byte-identical. `fairphone-fp2.img` differed, expectedly (each build bakes a
+  fresh random key/password). `boot.img` also differed, **unexpectedly and not
+  yet explained** — its declared inputs hashed identically, so whatever
+  packages it into the Android bootimg container isn't deterministic for a
+  reason not yet identified. Recorded as an open finding rather than chased
+  further or hidden: the manifest making this drift *visible* is the point of
+  Decision 4, not a guarantee that no drift exists.
+
+### Checkpoint: the image is trustworthy — PASSED
+- [x] The key is provably in the image (fingerprint-compared, positive *and*
+      negative case confirmed) and the invariant is provably enforced
+      (`ci/verify-image.sh`, run for real)
+- [x] The build is provably described (`build-info.json`, verified valid and
+      mostly — not entirely — deterministic, with the exception named)
+- [ ] Not yet confirmed for real: `$GITHUB_STEP_SUMMARY` rendering and a
+      downloaded-log secret-leak grep, both requiring a real dispatch — same
+      pattern as Task 2+3, recommended as the next step
 
 ### Phase 3: Retire the spike
 - [ ] Task 6: Remove the experiment scripts and workflow, update the docs

@@ -291,32 +291,106 @@ Must use a read-only loop mount of the exported image. `pmbootstrap chroot
 place the file never exists — see `tasks/plan.md` Decision 7.
 
 **Acceptance criteria:**
-- [ ] `losetup -Pfr` + `mount -o ro` on the exported image's `p2` (resolve the
-      symlink first — `pmbootstrap export` writes symlinks, not copies)
-- [ ] Asserts `authorized_keys` matches the expected key by **fingerprint**, not
+- [x] Read-only loop mount of the exported image's root partition (resolve the
+      symlink first — `pmbootstrap export` writes symlinks, not copies).
+      **Not** `losetup -Pfr` + `mount ${loop}p2` as originally planned — see the
+      real bugs below for why
+- [x] Asserts `authorized_keys` matches the expected key by **fingerprint**, not
       string equality
-- [ ] Asserts `/etc/shadow` has `root:!` and a `$6$` hash for `user`
-- [ ] Asserts no `/etc/ssh/ssh_host_*_key` exists — host keys are generated per
+- [x] Asserts `/etc/shadow` has `root:!` and a `$6$` hash for `user`
+- [x] Asserts no `/etc/ssh/ssh_host_*_key` exists — host keys are generated per
       device at first boot, and a build-time one would mean every flashed device
       shares a fingerprint
-- [ ] Asserts each exported file is present and non-empty
-- [ ] Also greps the install output for `Public SSH keys not found` and fails if
-      present — free, and catches the failure earlier than the mount does
-- [ ] Notes `/etc/resolv.conf` content: pmbootstrap copies the **runner's** DNS
-      config into the image. Record whether anything overwrites it at boot
+- [x] Asserts each exported file is present and non-empty — **refined during
+      implementation**: only `fairphone-fp2.img` is a hard requirement; every
+      other listed export is best-effort (dangling → `NOTE`, not a failure).
+      See the real bugs below for why the original wording ("each") was wrong
+- [x] Also greps the install output for `Public SSH keys not found` and fails if
+      present — implemented in `ci/build-image.sh`'s install group (not in
+      `verify-image.sh` itself), immediately after the install log is captured,
+      since that's where the log exists and it's cheaper to catch it there
+- [x] Notes `/etc/resolv.conf` content: pmbootstrap copies the **runner's** DNS
+      config into the image. Printed as information; whether anything
+      overwrites it at boot remains unverified without hardware (unchanged from
+      the original plan — this needs iteration 2's boot test, not a script)
+
+**Three real bugs found by running this, not by reading it:**
+
+1. **`losetup -P` + `${loop}p2` is not reliable — switched to
+   `--offset`/`--sizelimit`.** Under colima's nested virtualization, `losetup -P`
+   created the base loop device fine, but the kernel's `p2` partition sub-node
+   was not reliably openable (`fsconfig() failed: /dev/loop0p2: Can't open
+   blockdev`) — the exact same class of limitation Experiment 01 already
+   documented for pmbootstrap's own install. `partprobe` (the standard fix for
+   "kernel hasn't rescanned yet") did **not** help, because the problem wasn't a
+   stale scan — the sub-node genuinely couldn't be created in this environment.
+   Fixed by reading partition 2's byte offset/size directly from the partition
+   table (`parted -s "$img" unit B print`) and binding a loop device straight to
+   that byte range with `losetup --offset --sizelimit`, which needs no partition
+   sub-node to exist at all. Confirmed working against real data before
+   finalizing: manually mounted a built image this way and read
+   `authorized_keys`, `/etc/shadow`, and `/etc/ssh/` correctly.
+
+2. **"Asserts each exported file is present and non-empty" was the wrong
+   requirement, discovered by reading pmbootstrap's own source after hitting
+   repeated, seemingly-random failures.** `pmbootstrap export`'s `symlinks()`
+   (`pmb/commands/export.py`) unconditionally symlinks *every* export format it
+   knows about — `{device}-boot.img`/`{device}-root.img` only exist for a
+   `pmbootstrap install --split` build (confirmed from `_install.py`:
+   `requires_split = flasher.get("split", False)`, and fp2's fastboot method
+   doesn't set it); `uImage`/`uInitrd`/`vendor_boot.img`/`dtbo.img`/the
+   recovery zip are legacy/optional formats this kernel's bootimg packaging
+   doesn't produce either. **7 of the 13 listed export names are permanently
+   dangling symlinks on every build of this device, on any host** — not a
+   colima artifact, and not something a growing whitelist of exempted names was
+   the right fix for (each fix uncovered the next dangling one). The real
+   invariant: only `fairphone-fp2.img` (the combined flashable image) is
+   non-negotiable; every other entry is best-effort — dangling is a `NOTE`,
+   existing-but-empty is still a hard failure.
+3. **`readlink -f` under `set -e` silently killed the script with no error
+   message.** GNU `readlink -f` returns non-zero if any path component fails to
+   resolve — which a genuinely dangling symlink's target does, by definition.
+   `target="$(readlink -f "$entry")"` inside a `set -e` script therefore aborted
+   the *entire script* the instant it hit `pmos-fairphone-fp2.zip` (whose target
+   directory, `chroot_buildroot_armv7`, this build never creates) — with no
+   error printed, because the abort happened at the assignment itself, before
+   any of my own error-handling code ran. This is exactly the kind of silent
+   failure this whole pipeline exists to eliminate. Fixed by switching every
+   `readlink -f` that resolves a possibly-dangling export symlink to
+   `readlink -m` (canonicalize-missing: resolves as far as possible, always
+   exits 0), leaving the explicit `-e`/`-s` checks to actually decide pass/fail
+   with a clear message.
 
 **Verification:**
-- [ ] Point the build at a different key and confirm it goes red
-- [ ] Confirm the script leaves the image byte-identical (sha256 before/after)
+- [x] **Point the build at a different key and confirm it goes red** — run for
+      real: baked in one throwaway key, then invoked `verify-image.sh` with a
+      *different* freshly-generated key as the expected one.
+      `ERROR: authorized_keys fingerprint does not match the expected key`,
+      non-zero exit. Re-run with the correct key passed, and it succeeds
+- [x] **Confirm the script leaves the image byte-identical (sha256 before/after)**
+      — sha256 of the ~1GB image computed immediately before and immediately
+      after a full `verify-image.sh` run: identical
+      (`ff40bcbe...641fd` both times)
+- [x] Full end-to-end run in `Dockerfile.pmbootstrap-dev`, all checks passing:
+      fingerprint match, `root:!` + `$6$` confirmed, no host keys, 7 correctly-
+      identified dangling exports noted (not failed), `fairphone-fp2.img`
+      confirmed present and non-empty. Reproduced multiple times, not a fluke
+- [x] Colima's `/dev/loop0p2` install-time flakiness (pmbootstrap's own, not
+      this script's) continued to appear intermittently throughout testing —
+      consistent with every other task in this plan, and resolved the same way:
+      retry locally, confirm for real on GitHub Actions
 
 **Dependencies:** Task 2+3
 
-**Files likely touched:**
+**Files touched:**
 - `ci/verify-image.sh` (new)
 - `ci/build-image.sh`
-- `docs/ideas/fp2-appliance.md`
+- `Dockerfile.pmbootstrap-dev`, `ci/lib/setup.sh` (added `jq` — see Task 5)
 
 **Estimated scope:** M
+
+**DONE — verified locally end-to-end, including both the positive and negative**
+**paths, with three real bugs found and fixed by running it, not by reading it.**
 
 ---
 
@@ -334,30 +408,66 @@ concrete obstacle to a future `PMAPORTS_REV` pin, cheaper to write down now than
 to rediscover.
 
 **Acceptance criteria:**
-- [ ] `build-info.json` present in the artifact, valid JSON, every field
-      populated
-- [ ] Two builds from the same repo SHA differ only in timestamp and, if pmaports
-      moved, the pmaports commit — making residual drift visible
-- [ ] sha256 of the flashable image published to `$GITHUB_STEP_SUMMARY` so a
-      downloaded image can be checked before flashing
+- [x] `build-info.json` present in the artifact, valid JSON, every field
+      populated — added `jq` to `ci/lib/setup.sh` and
+      `Dockerfile.pmbootstrap-dev`'s package lists (kept in sync, per their own
+      convention) to build it reliably rather than hand-rolling JSON escaping
+- [x] Two builds from the same repo SHA differ only in timestamp and, if pmaports
+      moved, the pmaports commit — **partially confirmed, with one genuine open
+      finding, not glossed over:** all provenance fields
+      (pmbootstrap/pmaports/channel/device/ui/repo commit) and the sha256 of
+      `lk2nd.img`, `initramfs`, `vmlinuz`, and the device tree blob were
+      **byte-identical** across two independent builds. Two files differed:
+      `fairphone-fp2.img` — **expected**, since each build bakes a fresh random
+      SSH key and password into `/etc/shadow`/`authorized_keys` (Decision 2), so
+      the combined image's bytes are supposed to differ. `boot.img` — **not
+      expected, and not explained.** Its declared inputs (kernel, initramfs)
+      hashed identically between the two builds, so whatever packages them into
+      the Android bootimg container isn't deterministic, for a reason not yet
+      identified. Not chased further: an attempt to inspect `boot.img` directly
+      hit the same not-fully-understood file-momentarily-inaccessible
+      phenomenon already documented in `tasks/plan.md` Decision 7, and Decision
+      4 already frames this iteration as recording provenance rather than
+      guaranteeing full reproducibility — the manifest correctly making this
+      specific drift *visible* is the acceptance criterion's actual point
+- [x] sha256 of the flashable image published to `$GITHUB_STEP_SUMMARY` so a
+      downloaded image can be checked before flashing — guarded to no-op when
+      `$GITHUB_STEP_SUMMARY` is unset (true for every local run), so this half
+      is implemented but only exercised by a real Actions dispatch
 
 **Verification:**
-- [ ] `jq .` the file from a downloaded artifact; re-run and diff the two
+- [x] `jq .` the file from a downloaded artifact — done locally (no `gh` auth
+      available to download a real Actions artifact); valid JSON confirmed
+- [x] Re-run and diff the two — see the acceptance criterion above for the full,
+      honest result: mostly deterministic, one field expectedly not, one field
+      unexpectedly not
 
 **Dependencies:** Task 2+3
 
-**Files likely touched:**
+**Files touched:**
 - `ci/build-image.sh`
-- `.github/workflows/build-image.yml`
+- `ci/lib/setup.sh` (added `jq`)
+- `Dockerfile.pmbootstrap-dev` (added `jq`, kept in sync)
 
 **Estimated scope:** S
+
+**DONE — verified locally with two independent builds, diffed. One open**
+**finding recorded (`boot.img` non-determinism) rather than hidden.**
 
 ---
 
 ## Checkpoint: the image is trustworthy
-- [ ] The key is provably in the image (fingerprint-compared, not inferred)
-- [ ] The no-recoverable-secret invariant is enforced by a failing test
-- [ ] The build is provably described
+- [x] The key is provably in the image (fingerprint-compared, not inferred) —
+      confirmed positive *and* negative (mismatch correctly rejected)
+- [x] The no-recoverable-secret invariant is enforced by a failing test —
+      `ci/verify-image.sh`, run for real, both directions
+- [x] The build is provably described — `build-info.json`, verified valid and
+      mostly-deterministic, with the one exception named rather than hidden
+
+**Not yet done, deliberately left for a real dispatch:** confirming
+`$GITHUB_STEP_SUMMARY` actually renders correctly on Actions, and grepping a
+real downloaded artifact's log for secret leakage the way Task 2+3's dispatch
+was checked. Recommended as the next step before Task 6.
 
 ---
 
