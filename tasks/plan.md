@@ -1,87 +1,243 @@
-# Implementation Plan: Experiment 01 — `pmbootstrap` in CI
+# Implementation Plan: Iteration 1 — the FP2 base-image pipeline
 
 ## Overview
 
-This is a spike, not a feature build: the goal is to answer, as cheaply as possible,
-whether `pmbootstrap` can be driven fully non-interactively on a GitHub Actions
-Linux runner to produce a `fairphone-fp2` image. The source document
-(`docs/experiments/01-pmbootstrap-in-ci.md`) already specifies a staged plan
-(Stage 0–4), seven unknowns to resolve, and a decision rule. This plan does not
-change that structure — it breaks each stage into a task with concrete acceptance
-criteria, files touched, and a hard stop-on-failure gate, because the experiment
-doc is explicit that pushing past a failed stage wastes the time box.
+Experiment 01 (`docs/experiments/01-pmbootstrap-in-ci.md`) PASSED: four chained
+GitHub Actions jobs drove `pmbootstrap` 3.11.1 non-interactively on stock
+`ubuntu-latest` and produced a 204MB `fairphone-fp2` image artifact with no
+human input, in under 5 minutes of wall-clock. Its decision rule resolved to
+*implement the MVP as written*.
 
-Nothing in `docs/ideas/fp2-appliance.md` (the MVP) should be started until this
-experiment reaches a decision-rule outcome. That is the whole point of numbering it
-Experiment 01.
+That experiment proved feasibility using throwaway values and a deliberately
+wasteful shape: four runner VMs, each re-running full setup, each proving one
+unknown. It is a spike, not a build.
+
+This iteration promotes it into a real pipeline: **one workflow, one script, one
+`fairphone-fp2` base image, built against a pinned channel, carrying a real SSH
+identity from GitHub Actions secrets and no recoverable secret of its own.**
+
+Deliberately out of scope: the Wi-Fi PSK, the `fp2-server` aport, Pinggy, and
+any on-hardware boot test. Those are iteration 2 and they need hardware.
+
+Task list target: `tasks/todo.md`. Experiment 01's plan and todo are archived
+under `tasks/archive/`.
 
 ## Architecture Decisions
 
-- **Stages are sequential gates, not a backlog.** Each task below corresponds to
-  one stage. A task is only started once the prior one's acceptance criteria pass.
-  A failing task ends the plan at that point and routes to the decision rule
-  table in the experiment doc — it does not get "worked around" to reach the next
-  task.
-- **Stage 0 runs locally, not in CI**, specifically to avoid paying for `git push`
-  iteration cycles while the exact non-interactive flags are still unknown. Its
-  output (a working invocation) is the input to every later stage.
-- **The time box (half a day) is a plan-level checkpoint, not a per-task one.** If
-  Stage 2 (Task 3) is not passing by then, the contingency in the experiment doc
-  (committed `Dockerfile`, local `docker run` builds) is taken instead of
-  continuing to Task 4/5.
-- **Task list target:** `tasks/todo.md` in this repo (no external tracker is
-  designated in `AGENTS.md`).
+### 1. Pin the channel, not just the tool
+
+The single most important correction to the experiment's setup. The Stage 4 log
+shows `Channel [edge]` accepted as the wizard default — a **rolling** channel,
+with `v26.06: Latest release / Recommended for best stability` listed right
+beside it. Two builds a week apart produce different images from identical
+source, which directly contradicts the one-pager's premise that CI is *"the only
+place a genuinely reproducible build can happen."* A clean runner pulling a
+moving target is not a reproducible build.
+
+Fix: answer the `Channel` prompt explicitly in the pexpect driver and assert it
+afterwards, exactly as device and UI already are. Two lines, and it is the
+difference between reproducible and merely clean.
+
+Related: `ci/lib/setup.sh` clones pmbootstrap by tag, and the real log says
+`warning: refs/tags/3.11.1 ... is not a commit!` before `switching to
+'130b89d3c391596a1de9c12997b228b1e8a1f692'`. A tag is mutable; pin the commit
+and keep the tag alongside it as documentation.
+
+What still floats after this: Alpine mirror package versions. That is why the
+build also emits a manifest (Decision 4) — the remaining drift becomes visible
+rather than invisible.
+
+### 2. The image carries no recoverable secret — enforced, not intended
+
+Artifacts inherit repository visibility, so "upload it as a private artifact" is
+not durable: every image ever built becomes world-readable the day the repo
+flips, and retention makes that window wide.
+
+So the image is built to carry nothing worth recovering:
+
+- **Root is locked.** `setup_login()` runs `passwd -l root`
+  (`pmb/install/_install.py:280-286`).
+- **The user password is high-entropy**, so its `$6$` sha512 hash is not worth
+  attacking. (Alpine's busybox sets `CONFIG_FEATURE_DEFAULT_PASSWD_ALGO=sha512`,
+  so there is no DES 8-character truncation to worry about.)
+- **No SSH host keys are baked in.** Verified three ways: pmbootstrap 3.11.1
+  contains no host-key logic at all; the `openssh-server` apks have no
+  `.post-install`; Alpine's `sshd.initd` generates them in `start_pre` via
+  `ssh-keygen -A`, guarded on the files not existing. They are generated
+  **per device at first boot**.
+- **No plaintext password residue.** `_install.py:232-251` writes the password
+  to a temp file inside the chroot, pipes it to `chpasswd`, and unlinks it
+  before the image copy.
+
+**This is an invariant, not a hope.** `ci/verify-image.sh` asserts it on every
+build by read-only loop-mounting the exported image. An intention that isn't
+tested is the thing that quietly stops being true in iteration 2.
+
+**What it does not do:** close Experiment 01's repo-visibility gate. That gate
+also governs build logs and Actions billing, and iteration 2 reintroduces a
+genuinely sensitive value (the Wi-Fi PSK) into the image — the one-pager
+explicitly *rejects* moving the PSK out. Artifact visibility is a repo-wide
+property, so a decision to go public in iteration 1 would have to be reversed in
+iteration 2. Artifacts therefore stay private regardless, as defence in depth,
+and this plan does not claim otherwise.
+
+Residual, accepted, worth naming: the SSH key's **comment field** is baked into
+`authorized_keys` and printed by `ssh-keygen -l` in the log (fingerprint lines
+are not masked). Use a dedicated key with a neutral comment. The installed
+**package inventory** is also readable from the image — a CVE roadmap for a 2015
+armv7 box. That is the honest cost of a world-readable artifact and another
+reason to keep artifacts private.
+
+### 3. Secrets reach the build through `env:`, never `${{ }}` interpolation
+
+Actions echoes a `run:` block's script text into the log *before* executing it,
+so an inline `${{ secrets.X }}` puts the rendered value into the log, and any
+later transformation of it stops matching the mask. Passing via `env:` keeps it
+out of the command text entirely. Corollaries: no `set -x`; write with
+`printf '%s\n'`, never `echo` into a traced shell; never pass a secret as a CLI
+argument (visible in `ps`); never transform a secret (base64, `cut`, trimming)
+because masking matches the exact string; and never use `pull_request_target`,
+the one trigger that would hand secrets to fork code if the repo goes public.
+
+### 4. Provenance is recorded so the remaining drift is visible
+
+`build-info.json` in the artifact: pmbootstrap commit and tag, pmaports commit,
+channel, device, UI, this repo's SHA, UTC timestamp, sha256 per exported file.
+With the channel pinned this is genuine provenance rather than an excuse.
+
+### 5. Four jobs collapse to one; the script stays the pipeline
+
+The experiment's four-job split existed so a stage would fail informatively in
+isolation — its own workflow comment flags *"Revisit if this graduates from a
+throwaway spike into the real build workflow."* That is now. One job pays setup
+once instead of four times. Per-phase attribution is preserved with `::group::`
+markers rather than separate VMs.
+
+`ci/build-image.sh` must still run standalone on any Debian/Ubuntu host with no
+Actions-specific variables. That convention is why the Stage 2 `/home/builder`
+bug could be reproduced and fixed in a plain container.
+
+### 6. Verify values, never exit codes
+
+Experiment 01's sharpest finding was a run that exited 0 having configured
+`qemu-amd64` instead of `fairphone-fp2`. Two live instances of that same failure
+mode in this iteration:
+
+- **The init-ordering trap.** Collapsing the jobs invites writing the SSH key
+  *before* `init` so it "just works". It must stay *after*. With a key present,
+  the wizard's SSH-keys confirm prompt starts firing; the driver's generic
+  handler sends an empty line, accepting the default — and that default comes
+  from `config.ssh_keys`, which is `False` on a first run. Result: a silently
+  keyless image, exit 0.
+- **The empty-secret trap.** `copy_ssh_keys` returns silently when the glob
+  matches nothing, logging only `NOTE: Public SSH keys not found`. An unset
+  secret therefore produces a **brick that looks like a green build**. Hence the
+  fail-fast guard in Task 3 and the image assertion in Task 4.
+
+Also: `ssh_key_glob` defaults to `~/.ssh/*.pub`, which would sweep in any other
+public key present on the runner. Set it explicitly, and delete
+`ci/stage4-install.sh`'s throwaway `ssh-keygen` rather than carrying it forward.
+
+### 7. Inspect the image by loop-mounting it, never with `pmbootstrap chroot`
+
+`pmbootstrap chroot --image` looks like the right tool and is not:
+`pmb/commands/chroot.py` calls `pmb.chroot.init()`, which writes
+`/in-pmbootstrap`, overwrites `/etc/resolv.conf` and rewrites
+`/etc/apk/repositories` **inside the image** — undoing the cleanups `install`
+performs at `_install.py:935-937` and `:203-206`. It mutates the artifact in
+order to inspect it.
+
+`pmbootstrap chroot --rootfs` is also wrong: `copy_ssh_keys` writes to
+`Chroot.native()/mnt/install/home/<user>/.ssh` (`_install.py:311-321`), the
+mounted install blockdevice, and `copy_files_from_chroot` deliberately skips
+`home`. The rootfs chroot never has the file, on a perfectly good build.
+
+Correct: `losetup -Pfr` the exported image and mount `p2` read-only. The image
+is plain raw, not Android-sparse (`img2simg` runs only when
+`deviceinfo.flash_sparse == "true"`, which fp2's deviceinfo does not set), and
+root is `p2` per the real log's `format /dev/installp2 (pmOS_root, ext4)`.
+`kpartx`/`util-linux` are already installed by `ci/lib/setup.sh`.
 
 ## Task List
 
-### Phase 0: Baseline
-- [ ] Task 1: Pin the `pmbootstrap` version and record it
+### Phase 0: Close out Experiment 01
+- [x] Task 0: Archive the Experiment 01 plan and todo
 
-### Phase 1: Local iteration (fast feedback, no CI cost)
-- [ ] Task 2: Stage 0 — non-interactive `init`/`install` in a local container
+### Phase 1: One script, one workflow, end to end
+- [x] Task 1: Parameterise the init driver and pin the channel
+- [x] Task 2+3: `ci/build-image.sh` + `.github/workflows/build-image.yml`,
+      with the secret architecture built in
 
-### Checkpoint: After Task 2
-- [ ] A working non-interactive `pmbootstrap init` + `install` invocation exists
-      and is written down (not just proven interactively in a shell)
-- [ ] Review with human before spending any CI minutes
+  *Deviation from the original split, recorded deliberately:* Task 2 was to use
+  a throwaway key first and Task 3 to replace it. That would have meant writing
+  `ci/stage4-install.sh`'s throwaway `ssh-keygen` line into the new script — the
+  exact line Decision 6 says must not be carried forward — purely in order to
+  delete it one task later. Written once, correctly, instead. The local
+  fast-loop need it served is covered by an explicitly named opt-in
+  (`FP2_ALLOW_THROWAWAY_IDENTITY=1`) that CI cannot reach by accident.
 
-### Phase 2: CI stages (each gated on the previous passing)
-- [ ] Task 3: Stage 1 — runner smoke test workflow
-- [ ] Task 4: Stage 2 — non-interactive `init` in CI
-- [ ] Task 5: Stage 3 — trivial armv7 package build in CI
-- [ ] Task 6: Stage 4 — full image build, export, private artifact upload
+### Checkpoint: the pipeline exists
+- [ ] Dispatched for real, green, artifact downloadable
+- [ ] Both repository secrets created (see Open Question 1)
 
-### Checkpoint: After each of Tasks 3–6
-- [ ] The specific stage's "Proves" criterion (per the experiment doc) is met
-- [ ] If the stage failed: stop, do not start the next task, go to Task 7 instead
+### Phase 2: Make it real
+- [ ] Task 4: `ci/verify-image.sh` — assert the invariant
+- [ ] Task 5: Provenance manifest
 
-### Phase 3: Close-out
-- [ ] Task 7: Record the outcome and apply the decision rule
+### Checkpoint: the image is trustworthy
+- [ ] The key is provably in the image; the invariant is provably enforced
 
-### Checkpoint: Complete
-- [ ] `docs/experiments/01-pmbootstrap-in-ci.md` Results section is filled in
-- [ ] The relevant checkbox in `docs/ideas/fp2-appliance.md` Key Assumptions is
-      checked or explicitly struck through with the fallback noted
-- [ ] A named next step exists: "implement the MVP as written" or "fall back to
-      containerised local build" or "reconsider the approach" — never left open
+### Phase 3: Retire the spike
+- [ ] Task 6: Remove the experiment scripts and workflow, update the docs
 
 ## Risks and Mitigations
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Iterating on Stage 2's flags directly via `git push` | High (burns the time box on Actions queue latency) | Task 2 (Stage 0) is mandatory before Task 3; do not skip it even though it feels like a detour |
-| Scope creep into building the real `fp2-server` package during Stage 3 | Medium (a failure becomes ambiguous — toolchain or APKBUILD?) | Task 5's acceptance criteria explicitly require a throwaway aport, not `fp2-server` |
-| Treating a partial pass as a full pass | High (the MVP gets implemented on a false premise) | Task 7 requires reading the outcome against the decision rule table verbatim, not summarizing from memory |
-| Wi-Fi PSK or other secrets leaking via a public artifact | High (credential leak) | Task 6's acceptance criteria require the `upload-artifact` step to set private/restricted visibility before any real invocation |
-| Runner disk exhaustion mid-build (Stage 4) | Medium (wastes the build minutes already spent) | Task 3 already records the disk baseline; Task 6 checks it against actual chroot+image size before assuming headroom |
+| Unset/empty `SSH_PUBLIC_KEY` produces a green build that is a brick | **High** | Fail-fast guard in Task 3 *and* a fingerprint assertion against the built image in Task 4 — the guard alone would not catch a key that fails to copy |
+| Secret echoed into a log by a traced shell or `${{ }}` interpolation | High | `env:` only, no `set -x`, `printf` writes, no transformation; Task 3 greps the downloaded log as acceptance |
+| Rolling `edge` channel makes builds non-reproducible | High | Task 1 pins and asserts the channel |
+| Writing the SSH key before `init` silently disables key copying | High | Ordering fixed and commented in `build-image.sh`; Task 4 catches it if it regresses |
+| Verifying the image with `pmbootstrap chroot` corrupts it | Medium | Read-only loop mount only; written into Decision 7 so it isn't rediscovered |
+| Discarded password removes all root access | Medium | **Open decision — see below.** Whichever way it goes, it is recorded as a chosen trade-off, not a hardware property |
+| No job timeout — a `getpass` loop burns 6h of billable minutes | Medium | `timeout-minutes: 30`; the real build is ~2.5 min |
+| `ci/lib/setup.sh` is not idempotent (`git clone` into an existing dir) | Low | Harmless across fresh VMs; becomes live the moment caching is added to the single job. Guard it in Task 2 |
+| Artifact uploads the rootfs roughly twice (full image + split boot/root) | Low | Upload only what `fastboot` needs; publish sha256 to the step summary |
+| Runner image stops auto-registering qemu binfmt | Low | `binfmt_misc` diagnostic retained from Stage 1; `docker/setup-qemu-action` is the known fix |
+
+## Decisions Taken
+
+1. **Password provenance: a secret, not a discarded value.** `pmbootstrap
+   install --password` is mandatory — omitting it drops into a `getpass` loop
+   that never terminates without a TTY (`pmb/commands/install.py:100-108`). The
+   *provenance* of the value was the real choice, and it is not only about
+   secrets: `postmarketos-base-sudo` ships `%wheel ALL=(ALL) ALL` with **no
+   `NOPASSWD`**, and root is locked. A password nobody knows would therefore
+   mean no `sudo`, no `apk add`, no `rc-service restart`, and no serial or
+   framebuffer console (the FP2 has both — `deviceinfo_getty="ttyMSM0;115200"`),
+   leaving reflash as the only recovery.
+
+   **Decided:** generate 32 random bytes once, offline; keep them in a password
+   manager and a copy in `secrets.DEVICE_USER_PASSWORD`. The image's `$6$` hash
+   is equally unattackable, but every recovery path stays open. Note that
+   Actions secrets are write-only — the password manager is the source of truth,
+   not the GitHub UI.
+
+2. **Trigger: `workflow_dispatch` only** until the pipeline has proven stable
+   over a few runs. The `concurrency` group and job timeout are already in place
+   so adding `push` later is just a `paths:` filter.
 
 ## Open Questions
 
-- Should Stage 0's container recipe (Task 2) be committed to the repo (e.g. a
-  `Dockerfile.pmbootstrap-dev`) so it doubles as the contingency path, or treated
-  as disposable local-only scratch work? The experiment doc notes it "is also the
-  contingency plan... if it succeeds" — recommend committing it, but confirm
-  before Task 2 starts.
-- Is this a private repo? Task 6 and the experiment doc both assume Actions
-  minutes are billed and that the artifact must be marked private (Wi-Fi PSK). If
-  the repo is public this needs resolving before Task 6, not during it.
+1. **Neither secret exists yet.** `secrets.SSH_PUBLIC_KEY` and
+   `secrets.DEVICE_USER_PASSWORD` must be created before the workflow can run
+   green. Use a **dedicated** FP2 key with a **neutral comment**, not a personal
+   one: the comment is baked into `authorized_keys` inside the image, and
+   `ssh-keygen -l` prints it into the build log, where Actions does not mask it.
+2. **Deferred to iteration 2, flagged now because it is load-bearing:** it is
+   unresolved whether a `UI=none` image has `nftables` at all. Nothing in
+   `postmarketos-base`'s depends pulls it in, and `postmarketos-base-nftables`
+   is `install_if`-gated — yet pmbootstrap prints its firewall banner
+   unconditionally. Either answer matters: no firewall means the box is wide
+   open on the IoT SSID; a firewall means nginx is unreachable until the aport
+   ships a rule, since only sshd is opened by default.

@@ -2,7 +2,7 @@
 """Drive `pmbootstrap init` non-interactively.
 
 Written for Experiment 01 (docs/experiments/01-pmbootstrap-in-ci.md): pmbootstrap
-3.9.0's `init` wizard has no CLI flags for its values, `-y`/`--assume-yes` only
+3.11.1's `init` wizard has no CLI flags for its values, `-y`/`--assume-yes` only
 auto-confirms yes/no prompts (and can open *more* of them, e.g. the mirror
 sub-flow), and the prompt sequence itself is conditional on device/package
 metadata rather than fixed-length. Piping a fixed list of blank/`yes ""` answers
@@ -12,6 +12,11 @@ shifts every later answer onto the wrong question.
 This drives the wizard by matching each prompt's literal text instead of by
 position, and accepts pmbootstrap's own default for everything except the
 values this project needs to pin.
+
+Values come from the environment. `ci/lib/init.sh` is the normal entry point and
+sets them; the defaults below match its own so the script still runs standalone.
+Whichever sets them, `ci/lib/init.sh` asserts the resulting `pmbootstrap config`
+afterwards, so a disagreement fails loudly rather than producing a wrong image.
 """
 
 import os
@@ -19,9 +24,24 @@ import sys
 
 import pexpect
 
-DEVICE_VENDOR = "fairphone"
-DEVICE_CODENAME = "fp2"
-UI = "none"
+# DEVICE is split on the first "-" into the vendor and codename the wizard asks
+# for separately (e.g. "fairphone-fp2" -> "fairphone" + "fp2"). Codenames may
+# themselves contain dashes, so only the first one separates.
+DEVICE = os.environ.get("DEVICE") or "fairphone-fp2"
+DEVICE_VENDOR, _, DEVICE_CODENAME = DEVICE.partition("-")
+
+UI = os.environ.get("UI") or "none"
+
+# Pin a release channel. The wizard defaults to `edge`, which is rolling - two
+# builds a week apart would then produce different images from identical source,
+# which is the opposite of what this pipeline exists to provide. pmbootstrap
+# fetches the branch itself if the initial clone was shallow (see
+# switch_to_channel_branch in pmb/config/pmaports.py), so --shallow-initial-clone
+# below stays compatible with this.
+CHANNEL = os.environ.get("CHANNEL") or "v26.06"
+
+if not DEVICE_VENDOR or not DEVICE_CODENAME:
+    sys.exit(f"DEVICE must look like '<vendor>-<codename>', got {DEVICE!r}")
 
 # (prompt regex, answer to send) - checked in order, first match wins.
 SPECIFIC_ANSWERS = [
@@ -29,6 +49,7 @@ SPECIFIC_ANSWERS = [
     # bracketed default even on a first-ever init, so these need `.*` before
     # the colon - a bare "Vendor:\s*$"/"Device codename:\s*$" never matches
     # and silently falls through to the generic handler (i.e. accepts qemu).
+    (r"Channel.*:\s*$", CHANNEL),
     (r"Vendor.*:\s*$", DEVICE_VENDOR),
     (r"Device codename.*:\s*$", DEVICE_CODENAME),
     (r"User interface.*:\s*$", UI),
@@ -40,6 +61,12 @@ MAX_PROMPTS = 200  # safety net against a genuine infinite loop, not expected to
 
 
 def main() -> int:
+    print(
+        f"--- driving pmbootstrap init: device={DEVICE} "
+        f"(vendor={DEVICE_VENDOR} codename={DEVICE_CODENAME}) "
+        f"ui={UI} channel={CHANNEL} ---"
+    )
+
     child = pexpect.spawn(
         "pmbootstrap",
         ["init", "--shallow-initial-clone"],

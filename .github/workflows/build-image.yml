@@ -1,0 +1,71 @@
+# Build the fairphone-fp2 base image.
+#
+# Replaces the four-job pmbootstrap-experiment workflow (Experiment 01, which
+# PASSED - see docs/experiments/01-pmbootstrap-in-ci.md). That split existed so
+# each stage would fail informatively in isolation while unknowns were being
+# resolved; a build pipeline wants one job that does the whole thing. Per-phase
+# attribution is preserved with ::group:: markers in ci/build-image.sh.
+#
+# Deliberately workflow_dispatch-only for now: the pipeline is new, and there is
+# no reason to spend minutes on every push until it has proven stable over a few
+# runs. Adding `push` later means a `paths:` filter plus the concurrency group
+# below, which is already in place.
+name: build fp2 base image
+
+on:
+  workflow_dispatch: {}
+
+# The build only reads the checkout. Nothing here needs write access to the repo.
+permissions:
+  contents: read
+
+# A superseded build has no value - cancel it rather than pay for it.
+concurrency:
+  group: build-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVICE: fairphone-fp2
+  UI: none
+  # Not `edge`. That channel is rolling, so identical source would build a
+  # different image over time - see tasks/plan.md, Architecture Decision 1.
+  # Keep in sync with ci/lib/init.sh and ci/pmbootstrap-init-answers.py.
+  CHANNEL: v26.06
+
+jobs:
+  build:
+    name: build and export
+    runs-on: ubuntu-latest
+    # The real build is ~2.5 minutes. This catches a hang without masking a
+    # slowdown; the default of 360 minutes would burn six hours of billable
+    # minutes on a stuck prompt.
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        # Secrets are passed through `env:`, never interpolated as ${{ }} inside
+        # the `run:` block: Actions echoes a run block's script text into the log
+        # before executing it, which would put the rendered value there.
+        env:
+          FP2_SSH_PUBKEY: ${{ secrets.SSH_PUBLIC_KEY }}
+          FP2_USER_PASSWORD: ${{ secrets.DEVICE_USER_PASSWORD }}
+        run: bash ci/build-image.sh "$GITHUB_WORKSPACE/export"
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fairphone-fp2-image
+          path: export/
+          retention-days: 14
+          # The image is built to carry no recoverable secret (root locked, a
+          # high-entropy user password, no baked SSH host keys - see
+          # tasks/plan.md, Architecture Decision 2). Artifacts still inherit
+          # repository visibility, and iteration 2 puts the Wi-Fi PSK in the
+          # image, so this staying private is defence in depth, not redundant.
+          #
+          # TODO(iteration 2): `export/` contains both the full disk image and
+          # the split boot/root images, so the rootfs is uploaded roughly twice.
+          # Trim this to what deploy.sh actually flashes once that procedure is
+          # settled - guessing wrong now would break the first real flash.
