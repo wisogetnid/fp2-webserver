@@ -220,14 +220,38 @@ a guess.
       `PREPARE INSTALL BLOCKDEVICE` — confirming that failure is genuinely
       intermittent under colima's nested virtualization on macOS, as
       Experiment 01 suspected, not something this script's changes caused or fixed
-- [ ] **Still pending, and cannot be done from here:** a real GitHub Actions
-      dispatch. Needed for two things colima cannot stand in for: Actions' own
-      secret masking/log rendering (`gh` is not authenticated in this
-      environment), and confirming the `/dev/loop0p2` flakiness really is
-      colima-specific rather than showing up on `ubuntu-latest` too — download
-      the artifact, confirm `fairphone-fp2.img` at roughly 200MB, grep the log
-      for the key body and the password, and record wall-clock against the
-      experiment's ~7 minutes across four jobs
+- [x] **Dispatched for real on GitHub Actions** (run
+      [35510817366](https://github.com/wisogetnid/fp2-webserver/actions/runs/35510817366),
+      job `build and export`) — **passed on the first attempt**, no human input:
+      - `pmbootstrap 3.11.1 @ 130b89d3c391596a1de9c12997b228b1e8a1f692` (pin holds
+        on the real runner)
+      - `device=fairphone-fp2 ui=none channel=v26.06`
+      - `NOTE: No SSH public keys found to copy to the device.` during `init` —
+        **the ordering fix holds on the real runner, not just under colima**: the
+        confirm prompt did not fire, exactly as it didn't in the corrected local
+        run
+      - `ssh_key_glob=/home/runner/.ssh/fp2_authorized.pub ssh_keys=True` set
+        correctly after `init`
+      - `Register qemu binfmt (arm)` — self-registration confirmed again on a
+        stock runner, no `docker/setup-qemu-action` needed
+      - `install`: all 4 phases, `SET LOGIN PASSWORD FOR: 'user'`, `DONE!`
+      - **No `/dev/loop0p2` error** — confirms that failure really is
+        colima-specific, exactly as Experiment 01 suspected and this task's
+        local runs reproduced twice
+      - `export`: `DONE!`, `ls -l` (the second fix) listed all 12 symlinks
+        cleanly, exit 0
+      - Artifact `fairphone-fp2-image` uploaded: **215,955,112 bytes (~206MB)**,
+        SHA256 `b5fdc9d85916aa02691cdc3e3c64de7bf4bb74575a269ac70b48be07448cf19c`,
+        artifact ID `10605586281` — matches Experiment 01's 204MB baseline
+      - **Wall-clock: 128 seconds** (job start to completion) — **3 billable
+        minutes** for one job, vs. the experiment's ~7 minutes across four,
+        confirming Decision 5's rationale for collapsing the jobs
+- [x] Grepped the full downloaded log for the SSH key body
+      (`ssh-ed25519`/`ssh-rsa`/`ecdsa-sha2`) — **not found anywhere**; only the
+      `ssh-keygen -l` fingerprint line appears (`SHA256:Iwq8MN...`, comment
+      correctly `no comment`). `FP2_SSH_PUBKEY` and `FP2_USER_PASSWORD` both
+      show as `***` in the step's `env:` block — Actions' masking and the
+      `env:`-not-`${{ }}` pattern both hold
 
 **Dependencies:** Task 1
 
@@ -239,16 +263,19 @@ a guess.
 
 **Estimated scope:** M
 
-**Verified locally end-to-end, twice, with two real bugs found and fixed by**
-**running it. Blocked on the two repository secrets existing (needs your GitHub**
-**auth and a password generated offline), then a real dispatch.**
+**DONE — verified locally twice (two real bugs found and fixed), then verified**
+**for real on GitHub Actions: first dispatch, first attempt, clean pass.**
 
 ---
 
 ## Checkpoint: the pipeline exists
-- [ ] `secrets.SSH_PUBLIC_KEY` and `secrets.DEVICE_USER_PASSWORD` created
-- [ ] A single dispatch produces a downloadable image with no human input
-- [ ] Wall-clock and billable minutes recorded
+- [x] `secrets.SSH_PUBLIC_KEY` and `secrets.DEVICE_USER_PASSWORD` created
+- [x] A single dispatch produces a downloadable image with no human input — run
+      35510817366, artifact `fairphone-fp2-image` (206MB)
+- [x] Wall-clock and billable minutes recorded — 128s / 3 billable minutes
+
+**Checkpoint passed. Proceed to Phase 2 (Tasks 4 and 5) before Task 6 retires**
+**the old experiment scripts.**
 
 ---
 

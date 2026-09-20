@@ -218,15 +218,15 @@ against the loop-mounted image, not in a closing `ls`.
   clean run went through, confirming it as colima-specific flakiness rather
   than a regression in this script.
 
-### Checkpoint: the pipeline exists
-- [x] Verified locally end-to-end (colima/`Dockerfile.pmbootstrap-dev`) — the
-      only thing local verification cannot stand in for is Actions' own secret
-      masking and log rendering
-- [ ] Dispatched for real on GitHub Actions, green, artifact downloadable —
-      blocked on `gh` auth and the two secrets below, neither available in this
-      environment
-- [ ] Both repository secrets created (see Open Question 1) — needs your GitHub
-      access and a password generated offline into a password manager
+### Checkpoint: the pipeline exists — PASSED
+- [x] Verified locally end-to-end (colima/`Dockerfile.pmbootstrap-dev`)
+- [x] Both repository secrets created (`SSH_PUBLIC_KEY`, `DEVICE_USER_PASSWORD`)
+- [x] Dispatched for real on GitHub Actions — run
+      [35510817366](https://github.com/wisogetnid/fp2-webserver/actions/runs/35510817366),
+      **passed first attempt**: pin holds, ordering fix holds (no SSH-keys prompt
+      fired), no `/dev/loop0p2` (confirms that was colima-specific), 206MB
+      artifact uploaded, 128s wall-clock (3 billable minutes vs. the
+      experiment's ~7 across four jobs), no secret material anywhere in the log
 
 ### Phase 2: Make it real
 - [ ] Task 4: `ci/verify-image.sh` — assert the invariant
