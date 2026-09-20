@@ -35,8 +35,21 @@ place a genuinely reproducible build can happen."* A clean runner pulling a
 moving target is not a reproducible build.
 
 Fix: answer the `Channel` prompt explicitly in the pexpect driver and assert it
-afterwards, exactly as device and UI already are. Two lines, and it is the
-difference between reproducible and merely clean.
+afterwards. It is the difference between reproducible and merely clean.
+
+Note the asymmetry with device and UI, found by running it: **`channel` is not a
+`pmbootstrap config` key** — the valid set includes `is_default_channel` but not
+`channel`. The channel is a property of the pmaports branch that `init` checked
+out, so the assertion reads `channel=` from that branch's own `pmaports.cfg`
+(via `pmbootstrap config aports`). That is the better check anyway: it reads the
+state the build will actually use, so a silently failed branch switch is caught
+rather than echoed back.
+
+Verified in the dev container: `Channel [edge]: v26.06` →
+`Branch v26.06 doesn't exist, attempting to fetch it` →
+`Switched to branch 'v26.06'`, ending at `device=fairphone-fp2 ui=none
+channel=v26.06`. The shallow-clone fetch path in `switch_to_channel_branch`
+handles the non-default channel exactly as its comment promises.
 
 Related: `ci/lib/setup.sh` clones pmbootstrap by tag, and the real log says
 `warning: refs/tags/3.11.1 ... is not a commit!` before `switching to
@@ -164,7 +177,7 @@ root is `p2` per the real log's `format /dev/installp2 (pmOS_root, ext4)`.
 - [x] Task 0: Archive the Experiment 01 plan and todo
 
 ### Phase 1: One script, one workflow, end to end
-- [x] Task 1: Parameterise the init driver and pin the channel
+- [x] Task 1: Parameterise the init driver and pin the channel — verified in the dev container
 - [x] Task 2+3: `ci/build-image.sh` + `.github/workflows/build-image.yml`,
       with the secret architecture built in
 

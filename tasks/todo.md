@@ -80,20 +80,45 @@ missing, precisely because of that flag.
 **Verification:**
 - [x] Shell and Python syntax check clean; `DEVICE` splitting verified against
       `fairphone-fp2`, `qemu-amd64`, `xiaomi-mi-note` and a no-dash reject case
-- [ ] **Pending a Linux host:** init completes and prints
-      `device=fairphone-fp2 ui=none channel=v26.06`. Colima was not running, so
-      this has not been executed — see "How to verify" at the end of this file
+- [x] **Run for real** in the `Dockerfile.pmbootstrap-dev` container:
+      `device=fairphone-fp2 ui=none channel=v26.06`, `Stage 2 passed.`, exit 0.
+      The log shows the channel answer landing (`Channel [edge]: v26.06`), then
+      `Branch v26.06 doesn't exist, attempting to fetch it` →
+      `Switched to branch 'v26.06'` — the shallow-clone fetch path behaving
+      exactly as `switch_to_channel_branch` promised
+- [x] Commit pin asserted at runtime:
+      `pmbootstrap 3.11.1 @ 130b89d3c391596a1de9c12997b228b1e8a1f692`
+- [x] Idempotent clone exercised: the dev image already had a checkout at
+      `$HOME/pmbootstrap`, which the old unconditional `git clone` would have
+      failed on
+- [x] `DEVICE=qemu-amd64` **configured qemu-amd64** rather than failing an
+      assertion against an fp2 wizard run — the parameterisation is genuinely
+      coupled now, which also unblocks the one-pager's "build the same aport for
+      `qemu-amd64` in CI" assumption
+
+**Finding — `channel` is not a `pmbootstrap config` key.** The first run failed
+here (exit 2): `pmbootstrap config channel` errors with `invalid choice`, since
+the valid keys include `is_default_channel` but not `channel`. The channel is a
+property of the pmaports branch `init` checked out, so `ci/lib/init.sh` now reads
+it from that branch's own `pmaports.cfg`. That is a better assertion than the one
+originally planned: it reads the real source of truth, so a silently failed
+branch switch is caught rather than echoed back.
+
+**Also observed, harmless but worth recording:** on `v26.06`,
+`postmarketos-ui-none` does not exist as a package, so pmbootstrap logs
+`openrc will be used as service manager`. OpenRC is what this project wants, and
+`ui=none` is still accepted and asserted.
 
 **Dependencies:** None
 
-**Files likely touched:**
+**Files touched:**
 - `ci/pmbootstrap-init-answers.py`
 - `ci/lib/init.sh`
 - `ci/lib/setup.sh`
 
 **Estimated scope:** S
 
-**CODE DONE — real-host verification pending.**
+**DONE — verified in the dev container, not just written.**
 
 ---
 

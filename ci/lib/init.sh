@@ -21,7 +21,14 @@ python3 "$(dirname "${BASH_SOURCE[0]}")/../pmbootstrap-init-answers.py"
 
 device="$(pmbootstrap config device)"
 ui="$(pmbootstrap config ui)"
-channel="$(pmbootstrap config channel)"
+
+# The channel is NOT a `pmbootstrap config` key - it is a property of the
+# pmaports branch that `init` checked out, so read it from that branch's own
+# pmaports.cfg. That is the source of truth rather than an echo of what we
+# asked for: if the branch switch silently failed, this catches it.
+aports="$(pmbootstrap config aports)"
+channel="$(awk -F= '/^channel=/ {print $2; exit}' "$aports/pmaports.cfg")"
+
 echo "device=$device ui=$ui channel=$channel"
 [ "$device" = "$DEVICE" ]
 [ "$ui" = "$UI" ]
