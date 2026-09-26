@@ -357,10 +357,41 @@ against the loop-mounted image, not in a closing `ls`.
    and
    [35516479808](https://github.com/wisogetnid/fp2-webserver/actions/runs/35516479808)),
    both green.
-2. **Deferred to iteration 2, flagged now because it is load-bearing:** it is
-   unresolved whether a `UI=none` image has `nftables` at all. Nothing in
-   `postmarketos-base`'s depends pulls it in, and `postmarketos-base-nftables`
-   is `install_if`-gated — yet pmbootstrap prints its firewall banner
-   unconditionally. Either answer matters: no firewall means the box is wide
-   open on the IoT SSID; a firewall means nginx is unreachable until the aport
-   ships a rule, since only sshd is opened by default.
+2. ~~**Deferred to iteration 2, flagged now because it is load-bearing:** it is
+   unresolved whether a `UI=none` image has `nftables` at all.~~ **Resolved:**
+   neither `nftables` nor any Wi-Fi backend is installed on a `UI=none` build.
+   Confirmed by reading the pmaports source at the pinned `v26.06` channel
+   directly (not by inspecting a built image or trusting pmbootstrap's
+   install-time banner):
+
+   - `nftables` and every Wi-Fi backend option (`wpa_supplicant`, `iwd`,
+     `networkmanager`) are depends/subpackages of `main/postmarketos-base-ui`
+     only — the package every `postmarketos-ui-*` metapackage pulls in, and
+     which `UI=none` never installs.
+   - `main/postmarketos-base`'s own depends (what `UI=none` actually gets) are
+     just `busybox, devicepkg-utils, eudev, merge-usr, mount, musl-utils,
+     openssh-server-pam, postmarketos-keys, postmarketos-ramdisk,
+     postmarketos-zram, sudo-virt, umount, util-linux-login` — no networking,
+     no firewall.
+   - `postmarketos-base`'s `postmarketos-base-nftables` subpackage is glue
+     config only (`install_if="postmarketos-base=... nftables"`) — it activates
+     if nftables is already present, it doesn't pull nftables in itself. The
+     unconditional firewall banner during `pmbootstrap install` is print-time
+     noise, not evidence the package landed.
+   - `device/testing/device-fairphone-fp2`'s own depends are firmware/kernel/
+     mesa/mkbootimg/modem packages only — no networking either.
+
+   **Answer, concretely:** no firewall present (consistent with
+   `docs/ideas/fp2-appliance.md`'s isolated-IoT-SSID model — nothing to punch a
+   hole in), and nothing manages Wi-Fi out of the box. The `fp2-server` aport
+   must bring its own Wi-Fi stack explicitly. The lightest option, mirroring how
+   `postmarketos-base-ui` itself wires its `wpa_supplicant` subpackage: depend on
+   `wpa_supplicant wpa_supplicant-openrc`, ship `/etc/conf.d/wpa_supplicant`
+   containing `wpa_supplicant_args="-Dnl80211,wext"`, a post-install running
+   `rc-update add wpa_supplicant default`, and the PSK-bearing config at
+   `/etc/wpa_supplicant/wpa_supplicant.conf` — skipping `networkmanager`
+   entirely (it pulls in dbus, dnsmasq, elogind, modemmanager — unneeded
+   overhead for a single-purpose headless appliance). If nftables is added later
+   as defence-in-depth, it ships default-deny, so the aport would then need its
+   own explicit allow rule for port 80 (and 22, since sshd's port isn't open by
+   default either at that point).
