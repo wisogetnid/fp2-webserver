@@ -8,12 +8,18 @@ description = "Download agent skills using addyosmani/agent-skills"
 run = "npx skills add addyosmani/agent-skills"
 
 [tasks."wifi:psk"]
-description = "Derive a WPA-PSK hex key from a passphrase and SSID (same algorithm as wpa_passphrase). Usage: mise run wifi:psk <passphrase> <ssid>"
+description = "Derive a WPA-PSK hex key from a passphrase and SSID (same algorithm as wpa_passphrase), printing both fields. Usage: mise run wifi:psk <passphrase> <ssid>"
 usage = '''
 arg "<passphrase>" help="Wi-Fi passphrase"
 arg "<ssid>" help="Wi-Fi SSID"
 '''
-run = "python3 -c 'import hashlib, os; print(hashlib.pbkdf2_hmac(\"sha1\", os.environ[\"usage_passphrase\"].encode(), os.environ[\"usage_ssid\"].encode(), 4096, 32).hex())'"
+# Prints both ssid= and psk= - the SSID is PBKDF2's salt here, not just a
+# label, so the derived key only ever works paired with this exact SSID
+# (see ci/build-image.sh's "Wi-Fi PSK" preflight comment). Printing both
+# together is what you copy into the two GitHub secrets (secrets.WIFI_SSID,
+# secrets.WIFI_PSK) - both secrets, precisely because generating them
+# separately is what lets them silently drift out of sync with each other.
+run = "python3 -c 'import hashlib, os; ssid = os.environ[\"usage_ssid\"]; psk = hashlib.pbkdf2_hmac(\"sha1\", os.environ[\"usage_passphrase\"].encode(), ssid.encode(), 4096, 32).hex(); print(f\"ssid={ssid}\"); print(f\"psk={psk}\")'"
 
 [tasks."test"]
 description = "Run the ci/ test suite (no chroot, no pmbootstrap, no network - see ci/tests/)"

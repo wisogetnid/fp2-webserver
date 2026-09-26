@@ -105,6 +105,10 @@ if [ -n "${FP2_WIFI_PSK:-}" ] || [ -n "${FP2_WIFI_SSID:-}" ]; then
     wifi_psk_staging="$(mktemp -d)/fp2_wifi.psk"
     umask 077
     printf '%s\n' "$FP2_WIFI_PSK" > "$wifi_psk_staging"
+    # FP2_WIFI_SSID is a GitHub Actions secret too now, so this gets
+    # auto-masked as *** in the Actions log the same way the password would -
+    # not printed here as a workaround for that, it just happens to fall out
+    # of it.
     echo "Wi-Fi PSK validated and staged for ssid=$FP2_WIFI_SSID"
     echo "  (baked into wpa_supplicant.conf later, in the \"wifi\" group)"
 else
