@@ -1,8 +1,11 @@
 # Local GitHub Actions log downloads (see docs/experiments/01-pmbootstrap-in-ci.md)
 gh-runs/
 
-# pmbootstrap export output (ci/stage4-install.sh default; large binary OS images)
-/export/
+# pmbootstrap export output (ci/stage4-install.sh default; large binary OS
+# images) - ignore contents, not the directory itself, so it still exists
+# after a fresh checkout (see export/.gitkeep).
+/export/*
+!/export/.gitkeep
 *.img
 
 # OS

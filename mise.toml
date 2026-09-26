@@ -24,3 +24,40 @@ run = "python3 -c 'import hashlib, os; ssid = os.environ[\"usage_ssid\"]; psk = 
 [tasks."test"]
 description = "Run the ci/ test suite (no chroot, no pmbootstrap, no network - see ci/tests/)"
 run = "bash ci/tests/run.sh"
+
+# Both flash tasks run bare `fastboot` directly - no pmbootstrap, no Docker,
+# no Linux VM needed. Confirmed from pmbootstrap's own flasher source
+# (pmb/config/__init__.py's fastboot method + pmb/flasher/variables.py),
+# not assumed: for a plain (non-split) fastboot device like fairphone-fp2,
+# `pmbootstrap flasher flash_lk2nd` and `flash_rootfs --partition userdata`
+# are exactly `fastboot flash boot lk2nd.img` and
+# `fastboot flash userdata fairphone-fp2.img` - nothing else. `fastboot`
+# itself (from `brew install android-platform-tools`) runs natively on
+# macOS over USB, so pmbootstrap's Linux-only requirement never enters the
+# picture for the actual flash step.
+[tasks."flash:lk2nd"]
+description = "One-time: flash lk2nd (secondary bootloader) to a Fairphone 2. Needs `fastboot` (brew install android-platform-tools) and the device in fastboot mode (hold Volume Down while powering on; LED blinks blue). Skip if lk2nd is already installed. Usage: mise run flash:lk2nd [export_dir=export]"
+usage = '''
+arg "<export_dir>" help="Directory holding the downloaded build artifact (lk2nd.img, fairphone-fp2.img, ...)" default="export"
+'''
+run = '''
+img="${usage_export_dir}/lk2nd.img"
+[ -f "$img" ] || { echo "ERROR: $img not found - unzip the downloaded build artifact into '${usage_export_dir}/' first, or pass its path." >&2; exit 1; }
+# lk2nd is flashed to the "boot" partition (that's where the first-stage
+# bootloader chain-loads from) - it then reads the actual Linux kernel via
+# fs-boot from the rootfs image's own /boot partition, not from this Android
+# boot-image slot. Flashing the separate boot.img artifact here afterward
+# would overwrite lk2nd and break that chain - never do that.
+fastboot flash boot "$img"
+'''
+
+[tasks."flash:rootfs"]
+description = "Flash the built fairphone-fp2 image to a Fairphone 2's userdata partition. Needs `fastboot` (brew install android-platform-tools) and the device in fastboot mode. Do NOT flash boot.img separately - see flash:lk2nd's own comment for why. Usage: mise run flash:rootfs [export_dir=export]"
+usage = '''
+arg "<export_dir>" help="Directory holding the downloaded build artifact (fairphone-fp2.img, ...)" default="export"
+'''
+run = '''
+img="${usage_export_dir}/fairphone-fp2.img"
+[ -f "$img" ] || { echo "ERROR: $img not found - unzip the downloaded build artifact into '${usage_export_dir}/' first, or pass its path." >&2; exit 1; }
+fastboot flash userdata "$img"
+'''
