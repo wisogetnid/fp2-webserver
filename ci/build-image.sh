@@ -283,6 +283,18 @@ if [ -n "${FP2_WIFI_PSK:-}" ]; then
 else
     echo "FP2_WIFI_PSK not set - wpa_supplicant.conf keeps its placeholder values (Wi-Fi will not connect)"
 fi
+
+# `--image` mounts stay active after pmbootstrap exits - by design, so
+# repeated invocations in one session skip repeated mount/unmount overhead
+# (confirmed via pmb/chroot/shutdown.py: nothing unmounts a chroot except an
+# explicit `pmbootstrap shutdown`). Left mounted, it collides with
+# ci/verify-image.sh's own independent loop-mount of the same exported image
+# a few steps later - hit exactly this for real (run 98201285506: "cannot
+# mount /dev/loop1 read-only"). `shutdown` unmounts every chroot and detaches
+# every loop-mounted image (pmb.install.losetup.detach_all()) - no
+# confirmation prompt, nothing destructive, safe to run unconditionally here
+# even when the `if` above didn't touch any chroot at all.
+pmbootstrap shutdown
 endgroup
 
 group "export"
