@@ -1,0 +1,23 @@
+#!/bin/sh -e
+# Enable the services this package ships. Idempotent (rc-update -q add is a
+# no-op if already added; the fstab grep guards against a duplicate line on
+# upgrade/reinstall) since this runs on every install, not just the first.
+
+rc-update -q add content-sync default
+rc-update -q add wpa_supplicant default
+rc-update -q add dcron default
+
+# Confirmed against actual source (not yet built/booted here, but this
+# specific point checked directly): Alpine's dcron APKBUILD ships exactly
+# /etc/init.d/dcron, and the /etc/periodic/{15min,...} dirs plus the default
+# root crontab that run-parts them come from alpine-baselayout, which
+# postmarketos-base's own `baselayout` subpackage depends on rather than
+# replaces - so the periodic convention is intact under postmarketOS too.
+
+grep -q '^tmpfs /var/log ' /etc/fstab 2>/dev/null || \
+	echo 'tmpfs /var/log tmpfs nosuid,nodev,noexec,size=16m 0 0' >>/etc/fstab
+
+mkdir -p /var/www/localhost/htdocs
+mkdir -p /var/lib/fp2-server
+
+exit 0

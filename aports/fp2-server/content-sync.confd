@@ -1,0 +1,16 @@
+# content-sync / fp2-sync configuration.
+#
+# CONTENT_URL is required - a raw tarball URL (e.g. a GitHub raw link to a
+# release tarball of the content repo). Left empty here on purpose: this file
+# ships with the package, so a real URL belongs in a build-time override, not
+# in this shipped default (see fp2-server's APKBUILD comment on why secrets
+# and per-deployment values never live in the package itself).
+CONTENT_URL=""
+
+# Where nginx serves from - keep this in sync with nginx-fp2-server.conf's
+# `root` directive if either ever changes.
+CONTENT_WEBROOT="/var/www/localhost/htdocs"
+
+# Where the last-seen ETag is persisted, so a reboot doesn't re-fetch content
+# that hasn't changed.
+CONTENT_ETAG_FILE="/var/lib/fp2-server/content.etag"

@@ -31,3 +31,7 @@ venv/
 # Logs and temp files
 *.log
 .tmp/
+
+# Claude Code internal write-tracking (created inside any dir it writes to -
+# NOT the same as the tracked top-level .claude/settings.json)
+**/.claude/.cc-writes

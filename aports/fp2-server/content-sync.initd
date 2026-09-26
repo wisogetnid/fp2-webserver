@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# Oneshot: fetches content once per boot, then this service is simply "done" -
+# there is no long-running process and nothing here polls. See
+# content-sync.sh and docs/ideas/fp2-appliance.md for why: the boot-time run
+# is the recovery path (return to current content unattended after a power
+# cut or reflash), not the publish path (that's `fp2-sync` over SSH, on
+# demand).
+description="Fetch and unpack the fp2-server site content (ETag-conditional, boot-time recovery only)"
+
+depend() {
+	need net
+	after chrony
+	# Time is load-bearing: the FP2 has no RTC battery, so a cold boot starts
+	# at the wrong time and TLS on the content fetch fails without chrony
+	# having already stepped the clock. See tasks/plan.md / the fp2-appliance
+	# doc's `chrony` depends note.
+	before nginx
+}
+
+start() {
+	ebegin "Syncing fp2-server content"
+	/usr/libexec/fp2-server/content-sync.sh
+	eend $?
+}

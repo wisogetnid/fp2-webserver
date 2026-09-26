@@ -1,0 +1,129 @@
+# Maintainer: Tobias Vogel <wisogetnid@gmail.com>
+#
+# fp2-server: the fairphone-fp2 web appliance. Ships nginx, a hardened sshd
+# drop-in, the content-sync/fp2-sync oneshot, a minimal Wi-Fi stack (`UI=none`
+# installs neither a firewall nor any network backend - see tasks/plan.md's
+# resolved "nftables and network manager" open question), and periodic
+# status.json telemetry on tmpfs. See docs/ideas/fp2-appliance.md for the
+# full rationale.
+#
+# NOT YET WIRED IN: this directory is this repo's own tracked copy of the
+# aport, not yet a package pmbootstrap knows how to build. ci/build-image.sh
+# still needs a step that copies this directory into the pmaports checkout
+# pmbootstrap manages (`pmbootstrap config aports`) before `pmbootstrap build
+# fp2-server && pmbootstrap install --add fp2-server`, and a further step
+# that substitutes the real SSID/PSK into the installed image's copy of
+# wpa_supplicant.conf.template from the values ci/build-image.sh's "Wi-Fi
+# PSK" preflight block already stages. Neither of those exists yet - but the
+# discovery mechanism for the first step is confirmed, not assumed:
+# pmbootstrap's pkgrepo_iter_package_dirs() (pmb/core/pkgrepo.py) does an
+# os.walk() over every configured aports path and treats any directory
+# containing an APKBUILD as a package, no registration/index needed - so
+# copying this directory anywhere under the checkout pmbootstrap manages is
+# genuinely sufficient.
+#
+# UNVERIFIED: nothing here has been built with abuild or booted on real
+# hardware yet (matching this project's own "Deliberately left unchecked"
+# precedent in docs/ideas/fp2-appliance.md's Key Assumptions) - abuild itself
+# still needs to run this at least once. That said, the three specific risks
+# originally flagged here were checked directly against Alpine/pmbootstrap
+# source (zero CI/build cost) and all came back confirmed-correct, not
+# merely unverified-but-plausible:
+#   - nginx: no default.conf conflict. Alpine's nginx APKBUILD ships
+#     /etc/nginx/http.d/ empty and stashes its own default-server template,
+#     unloaded, at /usr/share/nginx/http-default_server.conf - this
+#     package's file is the only one that lands in http.d/, so keeping
+#     `default_server` here is correct and necessary, not risky.
+#   - sshd: the Include directive is real. Alpine patches it in via
+#     include-config-dir.patch, near the very top of sshd_config (before
+#     Port/AddressFamily/etc.) - and since sshd_config keeps the *first*
+#     value seen per keyword, this drop-in's settings win over anything
+#     later in the shipped default, not just "also get read".
+#   - dcron/periodic: confirmed correct. dcron ships /etc/init.d/dcron
+#     (Alpine's dcron APKBUILD); the /etc/periodic/{15min,...} directories
+#     and the default root crontab that run-parts them come from
+#     alpine-baselayout, which postmarketos-base's own `baselayout`
+#     subpackage depends on rather than replaces (it only amoves
+#     etc/fstab and etc/motd) - so the periodic convention is intact under
+#     postmarketOS too.
+maintainer="Tobi Vogel <wisogetnid@gmail.com>"
+pkgname=fp2-server
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="fairphone-fp2 web appliance: nginx, content-sync, hardened sshd, Wi-Fi"
+url="https://github.com/wisogetnid/fp2-webserver"
+arch="noarch"
+license="MIT"
+options="!check"
+
+# openssh-server-pam already comes from postmarketos-base unconditionally -
+# not re-listed here. Everything below is genuinely additional for UI=none.
+depends="
+	avahi
+	chrony
+	curl
+	dcron
+	dcron-openrc
+	nginx
+	wpa_supplicant
+	wpa_supplicant-openrc
+	"
+install="$pkgname.post-install"
+
+source="
+	nginx-fp2-server.conf
+	sshd-fp2-server.conf
+	wpa_supplicant.conf.template
+	conf.d.wpa_supplicant
+	content-sync.sh
+	content-sync.initd
+	content-sync.confd
+	status-json.sh
+	"
+builddir="$srcdir"
+
+package() {
+	# nginx: serves the webroot content-sync fills, plus status.json.
+	install -Dm644 "$srcdir"/nginx-fp2-server.conf \
+		"$pkgdir"/etc/nginx/http.d/fp2-server.conf
+
+	# sshd: key-only auth for the network path. Root login is already
+	# impossible regardless (pmbootstrap locks root at install time) - this
+	# is belt-and-braces, and closes password auth for the `user` account too.
+	install -Dm644 "$srcdir"/sshd-fp2-server.conf \
+		"$pkgdir"/etc/ssh/sshd_config.d/fp2-server.conf
+
+	# Wi-Fi: ships the config *shape* and the service wiring. The real
+	# SSID/PSK are never in this package - see wpa_supplicant.conf.template's
+	# own header comment for exactly where that substitution needs to happen.
+	install -Dm600 "$srcdir"/wpa_supplicant.conf.template \
+		"$pkgdir"/etc/wpa_supplicant/wpa_supplicant.conf
+	install -Dm644 "$srcdir"/conf.d.wpa_supplicant \
+		"$pkgdir"/etc/conf.d/wpa_supplicant
+
+	# content-sync / fp2-sync: one script, two entry points (boot-time
+	# recovery, on-demand publish) - see content-sync.sh's own header.
+	install -Dm755 "$srcdir"/content-sync.sh \
+		"$pkgdir"/usr/libexec/fp2-server/content-sync.sh
+	install -d "$pkgdir"/usr/bin
+	ln -s /usr/libexec/fp2-server/content-sync.sh "$pkgdir"/usr/bin/fp2-sync
+	install -Dm755 "$srcdir"/content-sync.initd \
+		"$pkgdir"/etc/init.d/content-sync
+	install -Dm644 "$srcdir"/content-sync.confd \
+		"$pkgdir"/etc/conf.d/content-sync
+
+	# status.json: periodic, tmpfs-only (/run) - no flash writes. See
+	# status-json.sh's own header for why nothing scrapes it automatically.
+	install -Dm755 "$srcdir"/status-json.sh \
+		"$pkgdir"/etc/periodic/15min/fp2-status
+}
+sha512sums="
+ef427b71f061f0db856ee84c0169239e9511ebd46af2057fb4d7f8c6bdfa18805dcc3edecb6c1e38c744b67e9ec973dbe2d22bbbd419d6eea11a2e9cda521b3c  nginx-fp2-server.conf
+4ad1fe0804d1bb3144a75653f188f7b9483f63f336b29acd86e6a439e341d6ffe4d98081325ee8577d3ad81b4077fa9399a9118e564654985c421f3c6c61c9ca  sshd-fp2-server.conf
+28499896678b3bf2168ce258b70f5ef82002fe5f8460aa843b5c8a99c630a5fc9c6ccab9879d0fd1b19086674b3f732c10afe8c44105de309a54a2581b915ccd  wpa_supplicant.conf.template
+aafd9d9162ca0843e2267ca4ca057ec4e1defa5b816ae5680d98c9afb2a16a87ac8e05bb133a60569fcc2b9e07b658130e0dfa362aadb08df4ee8d8f5c0df90d  conf.d.wpa_supplicant
+fde83f63ef6f376e5c89cdb45174e1f1372a8620f81f1626761c3e10ebec475af02036c490a6ed9c45a1373b0de5b94baa908d3628b7ea88dbdc3cbd4fe0b1b1  content-sync.sh
+5adc864bd7a245e846ece0d241d4c34c153a819346f8bdf2f9485363c730277c29414b482a0475e5547179f7efabe3cb1ce6584fec8174d3c88df79afd64e0df  content-sync.initd
+d9ce2474ed09bbf607c844333733674a7350d6e7dd90cc85a08b8b72c0254b55d07e3fbb13f0ebbd7eba4f318265041c1b403dc8f44951b8fd198041c42d4f53  content-sync.confd
+11980d2af4703dd71175b43753f7a409e3fbcdbf363aa3766c31b0d7b23414822b402378ab95e481829cd0139698b8552e76066819b2a2735d03f09ddb41bb2a  status-json.sh
+"

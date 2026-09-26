@@ -71,22 +71,25 @@ echo "SSH public key to be baked in:"
 ssh-keygen -l -f "$key_staging"
 
 # ---------------------------------------------------------------------------
-# Wi-Fi PSK - staged and validated only. Not yet written into the image: the
-# consumer is the fp2-server aport (tasks/plan.md's iteration 2, not written
-# yet), which owns the wpa_supplicant depends and the config file target (see
-# tasks/plan.md's resolved "nftables and network manager" open question).
-# Staging and validating it here now means that step is a small addition
-# later, not a redesign.
+# Wi-Fi PSK - staged and validated here; baked into the installed image's
+# /etc/wpa_supplicant/wpa_supplicant.conf later, in the "wifi" group below
+# (after install, before export - see that group's own comments for why).
+# aports/fp2-server owns the wpa_supplicant depends and the config file
+# target (see tasks/plan.md's resolved "nftables and network manager" open
+# question).
 #
 # FP2_WIFI_PSK is expected to already be the wpa_passphrase-derived 256-bit
 # key (`mise run wifi:psk <passphrase> <ssid>`), not the raw passphrase - so
-# it can be baked in directly later with no derivation step, and no
+# it can be baked in directly with no derivation step, and no
 # wpa_passphrase/wpasupplicant install, needed in this CI pipeline.
 #
-# Optional for now, unlike the SSH key/password above: nothing in this
-# pipeline consumes it yet, so a base-image-only build must keep working
-# without it. A half-set pair is still refused outright - that is far more
-# likely to be a mistake than a deliberate choice.
+# Still optional, unlike the SSH key/password above: fp2-server ships with
+# the config file's SSID/PSK as literal placeholders (see
+# aports/fp2-server/wpa_supplicant.conf.template), so a build with neither
+# secret set still succeeds - it just produces a device that won't join
+# Wi-Fi, which is a legitimate thing to want for local iteration. A half-set
+# pair is still refused outright - that is far more likely to be a mistake
+# than a deliberate choice.
 # ---------------------------------------------------------------------------
 if [ -n "${FP2_WIFI_PSK:-}" ] || [ -n "${FP2_WIFI_SSID:-}" ]; then
     if [ -z "${FP2_WIFI_PSK:-}" ] || [ -z "${FP2_WIFI_SSID:-}" ]; then
@@ -103,9 +106,9 @@ if [ -n "${FP2_WIFI_PSK:-}" ] || [ -n "${FP2_WIFI_SSID:-}" ]; then
     umask 077
     printf '%s\n' "$FP2_WIFI_PSK" > "$wifi_psk_staging"
     echo "Wi-Fi PSK validated and staged for ssid=$FP2_WIFI_SSID"
-    echo "  (not yet written into the image - fp2-server, iteration 2, will consume $wifi_psk_staging)"
+    echo "  (baked into wpa_supplicant.conf later, in the \"wifi\" group)"
 else
-    echo "FP2_WIFI_PSK/FP2_WIFI_SSID not set - skipping (fine for this base-image pipeline; required once fp2-server is added)"
+    echo "FP2_WIFI_PSK/FP2_WIFI_SSID not set - wpa_supplicant.conf will keep its placeholder values (Wi-Fi will not connect)"
 fi
 
 endgroup
@@ -164,6 +167,21 @@ pmbootstrap config ssh_keys True
 echo "ssh_key_glob=$(pmbootstrap config ssh_key_glob) ssh_keys=$(pmbootstrap config ssh_keys)"
 endgroup
 
+group "fp2-server aport"
+# aports/fp2-server (this repo) is not part of the pmaports checkout
+# pmbootstrap manages until copied in here. That's sufficient on its own -
+# confirmed by reading pmbootstrap's own source
+# (pmb/core/pkgrepo.py:pkgrepo_iter_package_dirs), not assumed: it discovers
+# packages by walking every configured aports path for any directory
+# containing an APKBUILD, no registration/index required.
+#
+# $aports comes from ci/lib/init.sh, sourced above. Plain `cp`, not a symlink:
+# pmbootstrap's own worktree stays untouched by this repo's git state, and a
+# stale copy from a previous local run is simply overwritten.
+cp -r aports/fp2-server "$aports/main/fp2-server"
+pmbootstrap build fp2-server
+endgroup
+
 group "install"
 # --password is mandatory: omitting it drops into a getpass loop that never
 # terminates without a TTY (pmb/commands/install.py:100-108), which would burn
@@ -174,8 +192,13 @@ group "install"
 # log: setup_login_chpasswd_user_from_arg writes it to a temp file inside the
 # chroot, pipes it to chpasswd, and unlinks it before the image is copied
 # (pmb/install/_install.py:232-251).
+#
+# --add fp2-server: this is now an appliance build, not just the bare base
+# image iteration 1 produced. Confirmed flag (pmb/parse/arguments.py's
+# `install` subcommand): "comma separated list of packages to be added to
+# the rootfs".
 install_log="$(mktemp)"
-pmbootstrap install --password "$FP2_USER_PASSWORD" 2>&1 | tee "$install_log"
+pmbootstrap install --password "$FP2_USER_PASSWORD" --add fp2-server 2>&1 | tee "$install_log"
 
 # Cheap and immediate - catches the empty-secret trap (Decision 6) right here,
 # rather than waiting for ci/verify-image.sh's loop-mount check further down.
@@ -189,6 +212,52 @@ if grep -q "Public SSH keys not found" "$install_log"; then
     echo "ERROR: pmbootstrap logged 'Public SSH keys not found' during install." >&2
     echo "  The built image has no way to be logged into." >&2
     exit 1
+fi
+endgroup
+
+group "wifi"
+# Must run after install (the file only exists once fp2-server is installed)
+# and before export (export just copies/symlinks whatever is here already -
+# see ci/verify-image.sh's own note on pmbootstrap export writing symlinks).
+if [ -n "${FP2_WIFI_PSK:-}" ]; then
+    # Escaped here, at the host/bash level, not inside the chroot's busybox
+    # sed - much easier to get right here (arbitrary SSID text can contain
+    # sed's own metacharacters), and it means the substitution command sent
+    # into the chroot never needs a second layer of shell quoting. See
+    # ci/lib/wifi-escape.sh's own header for why it's three substitutions,
+    # not one, and ci/tests/wifi-escape.test.sh for the regression test that
+    # caught the bug in the first (wrong) version of this.
+    source ci/lib/wifi-escape.sh
+    ssid_escaped="$(escape_for_sed_replacement "$FP2_WIFI_SSID")"
+    psk_escaped="$(escape_for_sed_replacement "$(cat "$wifi_psk_staging")")"
+
+    # --image mounts pmbootstrap's own not-yet-exported rootfs image
+    # (home/pmos/rootfs/$device.img inside the native chroot - confirmed via
+    # pmbootstrap's own pmb/commands/__init__.py:_parse_suffix()) and runs the
+    # given command inside it. This is the same mechanism copy_ssh_keys()
+    # itself uses internally during `pmbootstrap install` - see
+    # ci/verify-image.sh's comment on --image vs --rootfs for why --rootfs
+    # would be the wrong flag here too.
+    #
+    # The PSK appears in this process's argv - the same accepted tradeoff as
+    # `pmbootstrap install --password` above, not a new one.
+    pmbootstrap chroot --image --output stdout -- \
+        sed -i \
+        -e "s/FP2_WIFI_SSID_PLACEHOLDER/${ssid_escaped}/" \
+        -e "s/FP2_WIFI_PSK_PLACEHOLDER/${psk_escaped}/" \
+        /etc/wpa_supplicant/wpa_supplicant.conf
+
+    # Verify values, not exit codes (this pipeline's own rule throughout):
+    # `sed -i` exits 0 whether or not a pattern actually matched, so confirm
+    # the placeholders are actually gone rather than trusting that.
+    if pmbootstrap chroot --image --output stdout -- \
+        grep -q PLACEHOLDER /etc/wpa_supplicant/wpa_supplicant.conf; then
+        echo "ERROR: wpa_supplicant.conf still contains a PLACEHOLDER after substitution." >&2
+        exit 1
+    fi
+    echo "Wi-Fi SSID/PSK baked into the installed image's wpa_supplicant.conf"
+else
+    echo "FP2_WIFI_PSK not set - wpa_supplicant.conf keeps its placeholder values (Wi-Fi will not connect)"
 fi
 endgroup
 

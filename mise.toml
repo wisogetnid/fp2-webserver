@@ -14,3 +14,7 @@ arg "<passphrase>" help="Wi-Fi passphrase"
 arg "<ssid>" help="Wi-Fi SSID"
 '''
 run = "python3 -c 'import hashlib, os; print(hashlib.pbkdf2_hmac(\"sha1\", os.environ[\"usage_passphrase\"].encode(), os.environ[\"usage_ssid\"].encode(), 4096, 32).hex())'"
+
+[tasks."test"]
+description = "Run the ci/ test suite (no chroot, no pmbootstrap, no network - see ci/tests/)"
+run = "bash ci/tests/run.sh"
