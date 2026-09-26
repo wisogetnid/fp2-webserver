@@ -56,6 +56,22 @@ arch="noarch"
 license="MIT"
 options="!check"
 
+# Confirmed against a real dispatch's captured apk error (not guessed):
+# "trying to overwrite etc/conf.d/wpa_supplicant owned by
+# wpa_supplicant-openrc". abuild auto-collects etc/init.d/* and
+# etc/conf.d/* into any subpackage named "$pkgname-openrc" (that's how
+# wpa_supplicant's own APKBUILD ends up owning this file via its
+# `subpackages="... wpa_supplicant-openrc ..."`, with no explicit openrc()
+# function needed), and Alpine's shipped default
+# (`wpa_supplicant_args=""`) isn't what this device needs - the driver
+# flags below are load-bearing, the same override postmarketos-base-ui
+# itself makes to this exact file for this exact reason. `replaces=` is
+# the same mechanism that package's own wpa_supplicant_openrc() subpackage
+# uses to take over this file; `replaces_priority` matches its value too,
+# even though nothing else here currently competes for it.
+replaces="wpa_supplicant-openrc"
+replaces_priority=100
+
 # openssh-server-pam already comes from postmarketos-base unconditionally -
 # not re-listed here. Everything below is genuinely additional for UI=none.
 depends="
