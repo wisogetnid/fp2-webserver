@@ -26,6 +26,24 @@ key_staging="$(mktemp -d)/fp2_pending_key.pub"
 group() { [ -n "${GITHUB_ACTIONS:-}" ] && echo "::group::$*" || echo "--- $* ---"; }
 endgroup() { [ -n "${GITHUB_ACTIONS:-}" ] && echo "::endgroup::" || true; }
 
+# On a real dispatch (run 98197767840), an `apk add` failure surfaced only as
+# pmbootstrap's own terse wrapper ("Command failed ... see
+# ~/.local/var/pmbootstrap/log.txt") - the actual dependency-conflict detail
+# never reached this script's stdout, so it never reached the CI log either,
+# and was gone the moment the runner was torn down. Call this after any
+# pmbootstrap invocation that can fail on a real apk error (build, install,
+# chroot) so the next failure is diagnosable from the CI log alone.
+dump_pmbootstrap_log() {
+    local work
+    work="$(pmbootstrap config work 2>/dev/null || true)"
+    if [ -n "$work" ] && [ -f "$work/log.txt" ]; then
+        echo "--- pmbootstrap log.txt (last 200 lines) ---" >&2
+        tail -n 200 "$work/log.txt" >&2
+    else
+        echo "--- pmbootstrap log.txt not found at '$work/log.txt' ---" >&2
+    fi
+}
+
 # ---------------------------------------------------------------------------
 # Preflight - before apt, before the clone, before any chroot work.
 #
@@ -183,7 +201,7 @@ group "fp2-server aport"
 # pmbootstrap's own worktree stays untouched by this repo's git state, and a
 # stale copy from a previous local run is simply overwritten.
 cp -r aports/fp2-server "$aports/main/fp2-server"
-pmbootstrap build fp2-server
+pmbootstrap build fp2-server || { dump_pmbootstrap_log; exit 1; }
 endgroup
 
 group "install"
@@ -202,7 +220,8 @@ group "install"
 # `install` subcommand): "comma separated list of packages to be added to
 # the rootfs".
 install_log="$(mktemp)"
-pmbootstrap install --password "$FP2_USER_PASSWORD" --add fp2-server 2>&1 | tee "$install_log"
+pmbootstrap install --password "$FP2_USER_PASSWORD" --add fp2-server 2>&1 | tee "$install_log" \
+    || { dump_pmbootstrap_log; exit 1; }
 
 # Cheap and immediate - catches the empty-secret trap (Decision 6) right here,
 # rather than waiting for ci/verify-image.sh's loop-mount check further down.
@@ -249,7 +268,8 @@ if [ -n "${FP2_WIFI_PSK:-}" ]; then
         sed -i \
         -e "s/FP2_WIFI_SSID_PLACEHOLDER/${ssid_escaped}/" \
         -e "s/FP2_WIFI_PSK_PLACEHOLDER/${psk_escaped}/" \
-        /etc/wpa_supplicant/wpa_supplicant.conf
+        /etc/wpa_supplicant/wpa_supplicant.conf \
+        || { dump_pmbootstrap_log; exit 1; }
 
     # Verify values, not exit codes (this pipeline's own rule throughout):
     # `sed -i` exits 0 whether or not a pattern actually matched, so confirm
