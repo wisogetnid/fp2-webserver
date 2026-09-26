@@ -51,6 +51,15 @@ jobs:
         env:
           FP2_SSH_PUBKEY: ${{ secrets.SSH_PUBLIC_KEY }}
           FP2_USER_PASSWORD: ${{ secrets.DEVICE_USER_PASSWORD }}
+          # WIFI_PSK is expected to already be the wpa_passphrase-derived
+          # 256-bit key (`mise run wifi:psk <passphrase> <ssid>`), never the
+          # raw passphrase. Both are optional for now - see ci/build-image.sh's
+          # "Wi-Fi PSK" preflight block: nothing consumes them yet (fp2-server,
+          # iteration 2, isn't written), so a base-image-only build must keep
+          # working with neither set. WIFI_SSID is a repo Variable, not a
+          # secret - it isn't sensitive on its own.
+          FP2_WIFI_PSK: ${{ secrets.WIFI_PSK }}
+          FP2_WIFI_SSID: ${{ vars.WIFI_SSID }}
         run: bash ci/build-image.sh "$GITHUB_WORKSPACE/export"
 
       - name: Upload image artifact

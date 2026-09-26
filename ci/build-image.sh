@@ -70,6 +70,44 @@ printf '%s\n' "$FP2_SSH_PUBKEY" > "$key_staging"
 echo "SSH public key to be baked in:"
 ssh-keygen -l -f "$key_staging"
 
+# ---------------------------------------------------------------------------
+# Wi-Fi PSK - staged and validated only. Not yet written into the image: the
+# consumer is the fp2-server aport (tasks/plan.md's iteration 2, not written
+# yet), which owns the wpa_supplicant depends and the config file target (see
+# tasks/plan.md's resolved "nftables and network manager" open question).
+# Staging and validating it here now means that step is a small addition
+# later, not a redesign.
+#
+# FP2_WIFI_PSK is expected to already be the wpa_passphrase-derived 256-bit
+# key (`mise run wifi:psk <passphrase> <ssid>`), not the raw passphrase - so
+# it can be baked in directly later with no derivation step, and no
+# wpa_passphrase/wpasupplicant install, needed in this CI pipeline.
+#
+# Optional for now, unlike the SSH key/password above: nothing in this
+# pipeline consumes it yet, so a base-image-only build must keep working
+# without it. A half-set pair is still refused outright - that is far more
+# likely to be a mistake than a deliberate choice.
+# ---------------------------------------------------------------------------
+if [ -n "${FP2_WIFI_PSK:-}" ] || [ -n "${FP2_WIFI_SSID:-}" ]; then
+    if [ -z "${FP2_WIFI_PSK:-}" ] || [ -z "${FP2_WIFI_SSID:-}" ]; then
+        echo "ERROR: FP2_WIFI_PSK and FP2_WIFI_SSID must both be set, or both left unset." >&2
+        exit 1
+    fi
+    if ! [[ "$FP2_WIFI_PSK" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        echo "ERROR: FP2_WIFI_PSK must be the 64-hex-char derived key, not a raw passphrase." >&2
+        echo "  Derive it with: mise run wifi:psk <passphrase> <ssid>" >&2
+        exit 1
+    fi
+
+    wifi_psk_staging="$(mktemp -d)/fp2_wifi.psk"
+    umask 077
+    printf '%s\n' "$FP2_WIFI_PSK" > "$wifi_psk_staging"
+    echo "Wi-Fi PSK validated and staged for ssid=$FP2_WIFI_SSID"
+    echo "  (not yet written into the image - fp2-server, iteration 2, will consume $wifi_psk_staging)"
+else
+    echo "FP2_WIFI_PSK/FP2_WIFI_SSID not set - skipping (fine for this base-image pipeline; required once fp2-server is added)"
+fi
+
 endgroup
 
 group "setup"
