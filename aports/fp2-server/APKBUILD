@@ -56,22 +56,19 @@ arch="noarch"
 license="MIT"
 options="!check"
 
-# Confirmed against a real dispatch's captured apk error (not guessed):
-# "trying to overwrite etc/conf.d/wpa_supplicant owned by
-# wpa_supplicant-openrc". abuild auto-collects etc/init.d/* and
-# etc/conf.d/* into any subpackage named "$pkgname-openrc" (that's how
-# wpa_supplicant's own APKBUILD ends up owning this file via its
-# `subpackages="... wpa_supplicant-openrc ..."`, with no explicit openrc()
-# function needed), and Alpine's shipped default
-# (`wpa_supplicant_args=""`) isn't what this device needs - the driver
-# flags below are load-bearing, the same override postmarketos-base-ui
-# itself makes to this exact file for this exact reason. `replaces=` is
-# the same mechanism that package's own wpa_supplicant_openrc() subpackage
-# uses to take over this file; `replaces_priority` matches its value too,
-# even though nothing else here currently competes for it.
-replaces="wpa_supplicant-openrc"
-replaces_priority=100
-
+# Real-hardware finding (iteration 2's first flash, not a build-time check):
+# the device associated with Wi-Fi fine (visible on the router by MAC
+# address) but never got an IP. wpa_supplicant only manages association;
+# DHCP needs separate configuration (Alpine's own wiki is explicit about
+# this split) and nothing here provided it - the standalone `wpa_supplicant`
+# OpenRC service this package used to enable, with no corresponding
+# networking/DHCP setup, could only ever do half the job. Fixed by
+# replacing that service with ifupdown-ng's `wifi`+`dhcp` executors (see
+# interfaces.wlan0's own header) - which also means the
+# etc/conf.d/wpa_supplicant ownership conflict an earlier real dispatch hit
+# (fixed at the time with `replaces=`) is moot now: this package no longer
+# ships that file at all, so there's nothing left to conflict over.
+#
 # openssh-server-pam already comes from postmarketos-base unconditionally -
 # not re-listed here. Everything below is genuinely additional for UI=none.
 depends="
@@ -81,8 +78,8 @@ depends="
 	dcron
 	dcron-openrc
 	nginx
+	wireless-tools
 	wpa_supplicant
-	wpa_supplicant-openrc
 	"
 install="$pkgname.post-install"
 
@@ -90,7 +87,7 @@ source="
 	nginx-fp2-server.conf
 	sshd-fp2-server.conf
 	wpa_supplicant.conf.template
-	conf.d.wpa_supplicant
+	interfaces.wlan0
 	content-sync.sh
 	content-sync.initd
 	content-sync.confd
@@ -112,10 +109,12 @@ package() {
 	# Wi-Fi: ships the config *shape* and the service wiring. The real
 	# SSID/PSK are never in this package - see wpa_supplicant.conf.template's
 	# own header comment for exactly where that substitution needs to happen.
+	# interfaces.wlan0 points ifupdown-ng's wifi executor at this same file
+	# (wifi-config-path) rather than duplicating the SSID/PSK a second time.
 	install -Dm600 "$srcdir"/wpa_supplicant.conf.template \
 		"$pkgdir"/etc/wpa_supplicant/wpa_supplicant.conf
-	install -Dm644 "$srcdir"/conf.d.wpa_supplicant \
-		"$pkgdir"/etc/conf.d/wpa_supplicant
+	install -Dm644 "$srcdir"/interfaces.wlan0 \
+		"$pkgdir"/etc/network/interfaces
 
 	# content-sync / fp2-sync: one script, two entry points (boot-time
 	# recovery, on-demand publish) - see content-sync.sh's own header.
@@ -136,8 +135,8 @@ package() {
 sha512sums="
 ef427b71f061f0db856ee84c0169239e9511ebd46af2057fb4d7f8c6bdfa18805dcc3edecb6c1e38c744b67e9ec973dbe2d22bbbd419d6eea11a2e9cda521b3c  nginx-fp2-server.conf
 4ad1fe0804d1bb3144a75653f188f7b9483f63f336b29acd86e6a439e341d6ffe4d98081325ee8577d3ad81b4077fa9399a9118e564654985c421f3c6c61c9ca  sshd-fp2-server.conf
-28499896678b3bf2168ce258b70f5ef82002fe5f8460aa843b5c8a99c630a5fc9c6ccab9879d0fd1b19086674b3f732c10afe8c44105de309a54a2581b915ccd  wpa_supplicant.conf.template
-aafd9d9162ca0843e2267ca4ca057ec4e1defa5b816ae5680d98c9afb2a16a87ac8e05bb133a60569fcc2b9e07b658130e0dfa362aadb08df4ee8d8f5c0df90d  conf.d.wpa_supplicant
+f0d5981b7b9d29ce459446d87036e476e94c3c483b7848754176a7d5a4cf9a3479a9d3e36a3fd51944e84540a29593817c67ad586a49d3b5318cab8a53d05784  wpa_supplicant.conf.template
+3ae733f4f994afdb83ff83e6d87449a8159756ff1a4f77f40872c97c6e17b25324eb8abff56f6e181028efa5244948314158d8b12f785731643cd15dc3581744  interfaces.wlan0
 fde83f63ef6f376e5c89cdb45174e1f1372a8620f81f1626761c3e10ebec475af02036c490a6ed9c45a1373b0de5b94baa908d3628b7ea88dbdc3cbd4fe0b1b1  content-sync.sh
 5adc864bd7a245e846ece0d241d4c34c153a819346f8bdf2f9485363c730277c29414b482a0475e5547179f7efabe3cb1ce6584fec8174d3c88df79afd64e0df  content-sync.initd
 d9ce2474ed09bbf607c844333733674a7350d6e7dd90cc85a08b8b72c0254b55d07e3fbb13f0ebbd7eba4f318265041c1b403dc8f44951b8fd198041c42d4f53  content-sync.confd

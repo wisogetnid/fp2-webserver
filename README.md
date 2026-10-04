@@ -43,6 +43,105 @@ echo 'eval "$(mise activate zsh)"' >> ~/.zshrc
    mise exec -- npx skills add addyosmani/agent-skills
    ```
 
+## Flashing a Device
+
+After a GitHub Actions run of
+[`.github/workflows/build-image.yml`](./.github/workflows/build-image.yml)
+finishes, download its `fairphone-fp2-image` artifact and unzip it into
+`export/` at the repo root (the default directory the flash tasks below look
+in).
+
+Flashing needs `fastboot`, not `pmbootstrap` — install it once via:
+
+```bash
+brew install android-platform-tools
+```
+
+`fastboot` runs natively on macOS over USB, so no Linux VM or Docker
+container is needed for this part, even though `pmbootstrap` itself only
+runs on Linux.
+
+Put the phone into fastboot mode (hold **Volume Down** while powering on —
+the notification LED blinks blue), connect it via USB, then:
+
+```bash
+mise run flash:lk2nd    # one-time: flash lk2nd, the secondary bootloader
+mise run flash:rootfs   # every build: flash the image, then reboot
+```
+
+Skip `flash:lk2nd` if lk2nd is already installed on the device. Both tasks
+accept an optional path argument if the artifact isn't in `export/`, e.g.
+`mise run flash:rootfs path/to/export`. See `mise.toml`'s own comments for
+why these are plain `fastboot flash` commands rather than
+`pmbootstrap flasher` invocations, and why `boot.img` must never be flashed
+separately.
+
+### Validating a flash
+
+`flash:rootfs` reboots the phone on its own — give it a minute or so for
+first boot (kernel → initramfs → OpenRC → Wi-Fi association → DHCP) before
+expecting to reach it.
+
+1. **Check it's on the network**: `ping fairphone-fp2.local`. The device
+   announces itself over mDNS/Avahi once booted and connected to Wi-Fi — if
+   this never resolves, check your router's DHCP client list for an unknown
+   device (tells you whether it booted at all, even if Avahi/Wi-Fi didn't
+   come up), or use a serial console on `ttyMSM0` (115200 baud) for the most
+   direct view of what happened during boot.
+2. **SSH in**, using the private key paired with the `SSH_PUBLIC_KEY` secret
+   baked into the image — there's no password login:
+   ```bash
+   ssh user@fairphone-fp2.local
+   ```
+3. **Confirm services are up**:
+   ```bash
+   rc-status
+   ```
+   `sshd`, `nginx`, `wpa_supplicant`, `avahi`, `chrony`, and `dcron` should
+   all show as started. `content-sync` showing failed is expected until
+   `CONTENT_URL` is configured — see "Updating Content" below.
+4. **Confirm Wi-Fi actually associated** (the one thing nothing before a
+   real boot could verify):
+   ```bash
+   iw dev wlan0 link
+   ip addr show wlan0
+   ```
+5. **Check the appliance is actually serving something**:
+   ```bash
+   curl http://fairphone-fp2.local/status.json
+   ```
+
+## Updating Content
+
+The appliance pulls site content from a tarball URL you control, fetched
+conditionally via ETag so an unchanged tarball costs no writes — see
+`aports/fp2-server/content-sync.sh`. The same script is installed as both
+the boot-time recovery path and `fp2-sync`, the on-demand publish command
+run over SSH, so behaviour never drifts between the two.
+
+**Not yet wired through the build pipeline or GitHub secrets** (unlike the
+Wi-Fi SSID/PSK): `CONTENT_URL` ships empty in
+`aports/fp2-server/content-sync.confd`, so it's currently a one-time manual
+step per device:
+
+```bash
+ssh user@fairphone-fp2.local
+sudo vi /etc/conf.d/content-sync
+# set: CONTENT_URL="https://raw.githubusercontent.com/<you>/<content-repo>/<branch>/site.tar.gz"
+```
+
+To publish an update after that:
+
+1. Push the new tarball to wherever `CONTENT_URL` points (e.g. `git push` to
+   the content repo, if serving it via a raw GitHub URL).
+2. Pull it onto the device immediately:
+   ```bash
+   ssh user@fairphone-fp2.local fp2-sync
+   ```
+
+Check what's live via `curl http://fairphone-fp2.local/status.json` —
+`content_etag` reflects the last successfully synced version.
+
 ## Project Overview & Deployment
 
 The appliance direction and its rationale live in

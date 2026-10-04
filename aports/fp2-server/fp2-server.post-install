@@ -4,7 +4,15 @@
 # upgrade/reinstall) since this runs on every install, not just the first.
 
 rc-update -q add content-sync default
-rc-update -q add wpa_supplicant default
+# "networking" (boot, matching Alpine's own documented convention - see
+# wiki.alpinelinux.org's wireless page), not a standalone `wpa_supplicant`
+# service: that was this package's original approach, and real hardware
+# showed it only does half the job (association, no DHCP) - see
+# interfaces.wlan0's own header for the full story. ifupdown-ng's wifi+dhcp
+# executors run wpa_supplicant themselves as part of bringing wlan0 up, so
+# enabling it again separately here would just be a second, competing
+# wpa_supplicant invocation.
+rc-update -q add networking boot
 rc-update -q add dcron default
 
 # Confirmed against actual source (not yet built/booted here, but this

@@ -4,12 +4,12 @@
 # "recoverable secret" this whole pipeline exists to avoid (see tasks/plan.md
 # Decision 2 and docs/ideas/fp2-appliance.md's secrets-handling bullet).
 #
-# ci/build-image.sh stages the real values from the FP2_WIFI_PSK/
-# FP2_WIFI_SSID secrets (see its "Wi-Fi PSK" preflight block) but does not
-# yet substitute them in here - that hookup is the remaining piece: after
-# `pmbootstrap install`, replace FP2_WIFI_SSID_PLACEHOLDER and
-# FP2_WIFI_PSK_PLACEHOLDER in the installed image's copy of this file with
-# the staged values, before export.
+# ci/build-image.sh's "wifi" group substitutes the real values in after
+# `pmbootstrap install`, before export - see that group's own comments for
+# how (pmbootstrap chroot --image, confirmed via a real dispatch, run
+# 98206918261). Consumed by ifupdown-ng's wifi executor via
+# interfaces.wlan0's `wifi-config-path`, not by a standalone wpa_supplicant
+# service - see that file's own header for why.
 #
 # `psk=` is deliberately unquoted: FP2_WIFI_PSK is expected to already be the
 # wpa_passphrase-derived 256-bit hex key (`mise run wifi:psk <passphrase>

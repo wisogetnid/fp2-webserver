@@ -1,0 +1,28 @@
+# /etc/network/interfaces - ships complete, not a drop-in. Confirmed by
+# reading source (not assumed): neither alpine-baselayout, ifupdown-ng, nor
+# openrc ships a default /etc/network/interfaces, so nothing else owns or
+# pre-populates this path - fp2-server is fully responsible for it.
+#
+# Found this was missing by hitting it on real hardware, not by reading
+# docs first: a flashed device associated with Wi-Fi (visible on the
+# router/AP by MAC address - wpa_supplicant's job, confirmed working) but
+# never got an IP (DHCP's job - nobody's). Alpine's own wiki is explicit
+# about this split: "wpa_supplicant only manages associations, DHCP needs
+# to be configured separately." The standalone `wpa_supplicant` OpenRC
+# service this package enabled only did the first half.
+#
+# `use wifi` + `use dhcp` (ifupdown-ng's executors, confirmed from its own
+# doc/interfaces-wifi.scd and doc/interfaces-dhcp.scd) replace that
+# standalone service entirely: bringing `wlan0` up via the "networking"
+# service now does both association (reading wpa_supplicant.conf via
+# wifi-config-path, so the SSID/PSK stay in the one file that already has
+# them - no second place for those to drift out of sync) and DHCP (via
+# busybox's udhcpc, already present - no extra package) in one step.
+auto lo
+iface lo inet loopback
+
+auto wlan0
+iface wlan0
+	use wifi
+	use dhcp
+	wifi-config-path /etc/wpa_supplicant/wpa_supplicant.conf

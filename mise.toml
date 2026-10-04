@@ -60,4 +60,7 @@ run = '''
 img="${usage_export_dir}/fairphone-fp2.img"
 [ -f "$img" ] || { echo "ERROR: $img not found - unzip the downloaded build artifact into '${usage_export_dir}/' first, or pass its path." >&2; exit 1; }
 fastboot flash userdata "$img"
+# `fastboot flash` never reboots on its own - without this the phone just
+# sits in fastboot mode and it looks like nothing happened.
+fastboot reboot
 '''

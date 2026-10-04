@@ -1,5 +1,0 @@
-# Same args postmarketos-base-ui ships for its own wpa_supplicant subpackage
-# (main/postmarketos-base-ui/rootfs-etc-conf.d-wpa_supplicant in pmaports) -
-# mirrored here since UI=none pulls in none of that package. See
-# tasks/plan.md's resolved "nftables and network manager" open question.
-wpa_supplicant_args="-Dnl80211,wext"
