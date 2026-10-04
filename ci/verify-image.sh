@@ -154,6 +154,14 @@ echo "--- exported files ---"
 # here, not in build-image.sh's closing `ls -l` (which is a listing, not a
 # check, precisely because resolving these symlinks was found to be unreliable
 # immediately after a successful export).
+#
+# `-not -name '.*'`: dotfiles under $export_folder are version-control
+# plumbing (export/.gitkeep, keeping the otherwise-empty directory tracked
+# in git - see .gitignore's own comment), not pmbootstrap export output.
+# Hit exactly this for real: a fresh CI checkout includes .gitkeep in
+# $export_folder before pmbootstrap ever touches it, and this loop flagged
+# it as an "exists but is empty" failure meant for truncated artifacts, not
+# an unrelated zero-byte marker file pmbootstrap never produced.
 while IFS= read -r -d '' entry; do
     if [ -L "$entry" ]; then
         # -m (canonicalize-missing), not -f: a dangling symlink is an expected,
@@ -177,7 +185,7 @@ while IFS= read -r -d '' entry; do
     else
         echo "NOTE: $(basename "$entry") is a dangling symlink - not a format this device/kernel produces (see comment above)"
     fi
-done < <(find "$export_folder" -mindepth 1 -not -type d -print0)
+done < <(find "$export_folder" -mindepth 1 -not -type d -not -name '.*' -print0)
 
 # The one artifact this whole pipeline exists to produce - fail loudly and
 # specifically if it is somehow the thing that is missing.
