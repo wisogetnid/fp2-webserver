@@ -49,7 +49,7 @@
 maintainer="Tobi Vogel <wisogetnid@gmail.com>"
 pkgname=fp2-server
 pkgver=0.1.0
-pkgrel=0
+pkgrel=1
 pkgdesc="fairphone-fp2 web appliance: nginx, content-sync, hardened sshd, Wi-Fi"
 url="https://github.com/wisogetnid/fp2-webserver"
 arch="noarch"
@@ -77,6 +77,7 @@ depends="
 	curl
 	dcron
 	dcron-openrc
+	iw
 	nginx
 	wireless-tools
 	wpa_supplicant
@@ -92,6 +93,8 @@ source="
 	content-sync.initd
 	content-sync.confd
 	status-json.sh
+	netdiag.sh
+	netdiag.initd
 	"
 builddir="$srcdir"
 
@@ -131,6 +134,14 @@ package() {
 	# status-json.sh's own header for why nothing scrapes it automatically.
 	install -Dm755 "$srcdir"/status-json.sh \
 		"$pkgdir"/etc/periodic/15min/fp2-status
+
+	# netdiag: temporary debug tooling, not a feature - see netdiag.sh's own
+	# header for why it exists. Remove once the actual networking problem
+	# is found.
+	install -Dm755 "$srcdir"/netdiag.sh \
+		"$pkgdir"/usr/libexec/fp2-server/netdiag.sh
+	install -Dm755 "$srcdir"/netdiag.initd \
+		"$pkgdir"/etc/init.d/netdiag
 }
 sha512sums="
 ef427b71f061f0db856ee84c0169239e9511ebd46af2057fb4d7f8c6bdfa18805dcc3edecb6c1e38c744b67e9ec973dbe2d22bbbd419d6eea11a2e9cda521b3c  nginx-fp2-server.conf
@@ -141,4 +152,6 @@ fde83f63ef6f376e5c89cdb45174e1f1372a8620f81f1626761c3e10ebec475af02036c490a6ed9c
 5adc864bd7a245e846ece0d241d4c34c153a819346f8bdf2f9485363c730277c29414b482a0475e5547179f7efabe3cb1ce6584fec8174d3c88df79afd64e0df  content-sync.initd
 d9ce2474ed09bbf607c844333733674a7350d6e7dd90cc85a08b8b72c0254b55d07e3fbb13f0ebbd7eba4f318265041c1b403dc8f44951b8fd198041c42d4f53  content-sync.confd
 11980d2af4703dd71175b43753f7a409e3fbcdbf363aa3766c31b0d7b23414822b402378ab95e481829cd0139698b8552e76066819b2a2735d03f09ddb41bb2a  status-json.sh
+c46b0f2e21611d8cf51c083fb73eba9a780f22e1ecf31f20d83d8e99358792b99a0778e839526d935b92e373d1ce730a1ab561ccccf820da756f37a365549837  netdiag.sh
+edc5d75a2f167570d04b44086552de7e6a42de00f617055bb45b07ce84d035216912ddcf9fe6dcb6450f7d0c709b9b15388455a236bf37b89a54db6d1447f0d2  netdiag.initd
 "

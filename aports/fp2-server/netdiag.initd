@@ -1,0 +1,9 @@
+#!/sbin/openrc-run
+description="Temporary debug tool: periodically dump networking state to the console"
+command="/usr/libexec/fp2-server/netdiag.sh"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+	after networking
+}

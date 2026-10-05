@@ -4,16 +4,19 @@
 # upgrade/reinstall) since this runs on every install, not just the first.
 
 rc-update -q add content-sync default
-# "networking" (boot, matching Alpine's own documented convention - see
-# wiki.alpinelinux.org's wireless page), not a standalone `wpa_supplicant`
-# service: that was this package's original approach, and real hardware
-# showed it only does half the job (association, no DHCP) - see
-# interfaces.wlan0's own header for the full story. ifupdown-ng's wifi+dhcp
-# executors run wpa_supplicant themselves as part of bringing wlan0 up, so
-# enabling it again separately here would just be a second, competing
-# wpa_supplicant invocation.
-rc-update -q add networking boot
+# TEMPORARY DIAGNOSTIC BUILD: "networking boot" is deliberately NOT enabled
+# here. Real hardware shows every boot after the first flash hangs silently
+# right after sysinit finishes - which is exactly when OpenRC would move
+# into the boot runlevel and start this service (wlan0 up -> wpa_supplicant
+# -> wcn36xx association). This build isolates that: if boot is reliable
+# across repeated power-cycles with networking never started at all, that
+# confirms the Wi-Fi bring-up as the cause. If it STILL hangs, something
+# else is responsible and this line should be restored immediately.
+# Restore once the isolation test's result is in:
+#   rc-update -q add networking boot
 rc-update -q add dcron default
+# Temporary debug tooling, not a feature - see netdiag.sh's own header.
+rc-update -q add netdiag default
 
 # Confirmed against actual source (not yet built/booted here, but this
 # specific point checked directly): Alpine's dcron APKBUILD ships exactly
