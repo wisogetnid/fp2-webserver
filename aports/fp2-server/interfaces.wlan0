@@ -12,17 +12,28 @@
 # service this package enabled only did the first half.
 #
 # `use wifi` + `use dhcp` (ifupdown-ng's executors, confirmed from its own
-# doc/interfaces-wifi.scd and doc/interfaces-dhcp.scd) replace that
+# doc/interfaces-wifi.scd and doc/interfaces-dhcp.scd) replaced that
 # standalone service entirely: bringing `wlan0` up via the "networking"
-# service now does both association (reading wpa_supplicant.conf via
-# wifi-config-path, so the SSID/PSK stay in the one file that already has
-# them - no second place for those to drift out of sync) and DHCP (via
-# busybox's udhcpc, already present - no extra package) in one step.
+# service did both association (reading wpa_supplicant.conf via
+# wifi-config-path) and DHCP (via busybox's udhcpc, already present) in one
+# step.
+#
+# TEMPORARY DIAGNOSTIC CHANGE: `use wifi` + `wifi-config-path` are swapped
+# out for explicit pre-up/post-down hooks (wlan0-hooks.sh) that run the
+# exact same wpa_supplicant invocation ifupdown-ng's own `wifi` executor
+# would, but wrapped in a timeout with console breadcrumbs. Real hardware
+# hangs the entire boot, silently, inside that unwrapped invocation on
+# every boot after the first flash - see wlan0-hooks.sh's own header for
+# the full story and exactly what it does differently. `use dhcp` is
+# unchanged; DHCP was never implicated.
+#
+# Revert to `use wifi` + `wifi-config-path` once the real wcn36xx/
+# wpa_supplicant issue behind the hang is found and fixed.
 auto lo
 iface lo inet loopback
 
 auto wlan0
 iface wlan0
-	use wifi
 	use dhcp
-	wifi-config-path /etc/wpa_supplicant/wpa_supplicant.conf
+	pre-up /usr/libexec/fp2-server/wlan0-hooks.sh pre-up
+	post-down /usr/libexec/fp2-server/wlan0-hooks.sh post-down

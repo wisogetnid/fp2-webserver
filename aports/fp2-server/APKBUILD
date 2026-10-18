@@ -49,7 +49,7 @@
 maintainer="Tobi Vogel <wisogetnid@gmail.com>"
 pkgname=fp2-server
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="fairphone-fp2 web appliance: nginx, content-sync, hardened sshd, Wi-Fi"
 url="https://github.com/wisogetnid/fp2-webserver"
 arch="noarch"
@@ -89,6 +89,7 @@ source="
 	sshd-fp2-server.conf
 	wpa_supplicant.conf.template
 	interfaces.wlan0
+	wlan0-hooks.sh
 	content-sync.sh
 	content-sync.initd
 	content-sync.confd
@@ -118,6 +119,8 @@ package() {
 		"$pkgdir"/etc/wpa_supplicant/wpa_supplicant.conf
 	install -Dm644 "$srcdir"/interfaces.wlan0 \
 		"$pkgdir"/etc/network/interfaces
+	install -Dm755 "$srcdir"/wlan0-hooks.sh \
+		"$pkgdir"/usr/libexec/fp2-server/wlan0-hooks.sh
 
 	# content-sync / fp2-sync: one script, two entry points (boot-time
 	# recovery, on-demand publish) - see content-sync.sh's own header.
@@ -147,7 +150,8 @@ sha512sums="
 ef427b71f061f0db856ee84c0169239e9511ebd46af2057fb4d7f8c6bdfa18805dcc3edecb6c1e38c744b67e9ec973dbe2d22bbbd419d6eea11a2e9cda521b3c  nginx-fp2-server.conf
 4ad1fe0804d1bb3144a75653f188f7b9483f63f336b29acd86e6a439e341d6ffe4d98081325ee8577d3ad81b4077fa9399a9118e564654985c421f3c6c61c9ca  sshd-fp2-server.conf
 f0d5981b7b9d29ce459446d87036e476e94c3c483b7848754176a7d5a4cf9a3479a9d3e36a3fd51944e84540a29593817c67ad586a49d3b5318cab8a53d05784  wpa_supplicant.conf.template
-3ae733f4f994afdb83ff83e6d87449a8159756ff1a4f77f40872c97c6e17b25324eb8abff56f6e181028efa5244948314158d8b12f785731643cd15dc3581744  interfaces.wlan0
+4e87439b18bce2920e4e97d8a00ff8cdd1812abf072f65fc5752071197b232ae9d56df578f89d43e28c7771125ef4decacb14eb945dc32f0e3488281e6823f41  interfaces.wlan0
+4d3485274b67b24c138065d75ec6ca5d04d9432df2ebd5d7d171a044d4f75764633a7769459f4b654b457dcc52f61b003daed93487db62638521fc5c6749e6d9  wlan0-hooks.sh
 fde83f63ef6f376e5c89cdb45174e1f1372a8620f81f1626761c3e10ebec475af02036c490a6ed9c45a1373b0de5b94baa908d3628b7ea88dbdc3cbd4fe0b1b1  content-sync.sh
 5adc864bd7a245e846ece0d241d4c34c153a819346f8bdf2f9485363c730277c29414b482a0475e5547179f7efabe3cb1ce6584fec8174d3c88df79afd64e0df  content-sync.initd
 d9ce2474ed09bbf607c844333733674a7350d6e7dd90cc85a08b8b72c0254b55d07e3fbb13f0ebbd7eba4f318265041c1b403dc8f44951b8fd198041c42d4f53  content-sync.confd

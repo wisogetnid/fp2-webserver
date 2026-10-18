@@ -1,0 +1,66 @@
+#!/bin/sh
+# Diagnostic replacement for ifupdown-ng's own `wifi` executor (confirmed by
+# reading /usr/libexec/ifupdown-ng/wifi directly, not assumed). That
+# executor's pre-up phase runs exactly:
+#   wpa_supplicant -qq -B -i$IFACE -c$WIFI_CONFIG_PATH -P$PIDFILE
+# unwrapped and unbounded. Real hardware hangs the ENTIRE boot, silently,
+# right there - every boot after the first flash, 100% reproducible (an
+# isolation build with `networking boot` disabled entirely booted reliably
+# across repeated power-cycles, confirming this step and nothing else -
+# see fp2-server.post-install's git history for that test).
+#
+# This wraps the identical wpa_supplicant invocation with a timeout and
+# console breadcrumbs - two things ifupdown-ng's own executor doesn't give
+# us: visibility into exactly how far bring-up gets before it stalls, and a
+# bound so a hang here can't silently freeze the rest of boot again. That
+# bound holds even if `timeout`/SIGKILL can't actually interrupt the
+# underlying stall (e.g. a true uninterruptible-sleep hang inside the
+# wcn36xx driver) - see the belt-and-braces pidfile check below, and the
+# fact that this script exits 0 unconditionally either way.
+#
+# Busybox's `timeout` (confirmed via `busybox timeout --help`, not GNU
+# coreutils' - this is a busybox userland) takes SECS before PROG, and
+# `-s KILL` sends SIGKILL directly at that deadline rather than TERM:
+#   timeout [-s SIG] [-k KILL_SECS] SECS PROG ARGS
+#
+# Temporary debug tooling - revert to ifupdown-ng's own `use wifi` +
+# `wifi-config-path` (see interfaces.wlan0's git history for the prior
+# version) once the real wcn36xx/wpa_supplicant issue is found and fixed.
+CONF=/etc/wpa_supplicant/wpa_supplicant.conf
+PIDFILE=/run/wpa_supplicant.wlan0.pid
+
+log() {
+	echo "netdiag: wlan0 $1 $(date -u +%H:%M:%S)" >/dev/console
+}
+
+case "$1" in
+pre-up)
+	log "pre-up: starting wpa_supplicant"
+	timeout -s KILL 20 /sbin/wpa_supplicant -qq -B -iwlan0 -c"$CONF" -P"$PIDFILE" >/dev/console 2>&1
+	rc=$?
+	log "pre-up: wpa_supplicant invocation returned $rc"
+
+	# wpa_supplicant writes $PIDFILE itself once it daemonizes (confirmed
+	# from the upstream executor source), which can happen either before
+	# or after the point where it stalls. If it's still alive under that
+	# pidfile despite the timeout above, make sure it can't go on blocking
+	# anything downstream either.
+	if [ -f "$PIDFILE" ]; then
+		pid=$(cat "$PIDFILE" 2>/dev/null)
+		if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then
+			log "pre-up: pid $pid still alive after timeout, killing"
+			kill -9 "$pid" 2>/dev/null
+		fi
+	fi
+	log "pre-up: done"
+	;;
+post-down)
+	if [ -f "$PIDFILE" ]; then
+		pid=$(cat "$PIDFILE" 2>/dev/null)
+		[ -n "$pid" ] && kill -9 "$pid" 2>/dev/null
+		rm -f "$PIDFILE"
+	fi
+	;;
+esac
+
+exit 0

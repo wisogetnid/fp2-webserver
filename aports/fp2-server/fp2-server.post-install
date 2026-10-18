@@ -4,16 +4,14 @@
 # upgrade/reinstall) since this runs on every install, not just the first.
 
 rc-update -q add content-sync default
-# TEMPORARY DIAGNOSTIC BUILD: "networking boot" is deliberately NOT enabled
-# here. Real hardware shows every boot after the first flash hangs silently
-# right after sysinit finishes - which is exactly when OpenRC would move
-# into the boot runlevel and start this service (wlan0 up -> wpa_supplicant
-# -> wcn36xx association). This build isolates that: if boot is reliable
-# across repeated power-cycles with networking never started at all, that
-# confirms the Wi-Fi bring-up as the cause. If it STILL hangs, something
-# else is responsible and this line should be restored immediately.
-# Restore once the isolation test's result is in:
-#   rc-update -q add networking boot
+# "networking" (boot, matching Alpine's own documented convention). A prior
+# build with this line removed entirely confirmed, via repeated real-hardware
+# power-cycles, that Wi-Fi bring-up specifically (not dcron/content-sync/
+# anything else) was the cause of a silent total boot hang on every boot
+# after the first flash. interfaces.wlan0 now runs that bring-up through a
+# timeout-wrapped diagnostic wrapper instead of ifupdown-ng's own unbounded
+# `use wifi` - see interfaces.wlan0's and wlan0-hooks.sh's own headers.
+rc-update -q add networking boot
 rc-update -q add dcron default
 # Temporary debug tooling, not a feature - see netdiag.sh's own header.
 rc-update -q add netdiag default
