@@ -26,17 +26,26 @@
 # Temporary debug tooling - revert to ifupdown-ng's own `use wifi` +
 # `wifi-config-path` (see interfaces.wlan0's git history for the prior
 # version) once the real wcn36xx/wpa_supplicant issue is found and fixed.
+#
+# Writes to /dev/tty1, not /dev/console - see netdiag.sh's own header for
+# why: real hardware's login banner confirms tty1 is the visible
+# framebuffer display, while /dev/console resolves to this platform's
+# primary console (almost certainly the serial UART), invisible without a
+# USB-serial adapter. A build using /dev/console produced none of these
+# breadcrumbs at all, despite ifupdown-ng's own "wlan0 ..." status line and
+# udhcpc's messages (both inherited-stdout, not an explicit /dev/console
+# open) showing up fine in the same boot.
 CONF=/etc/wpa_supplicant/wpa_supplicant.conf
 PIDFILE=/run/wpa_supplicant.wlan0.pid
 
 log() {
-	echo "netdiag: wlan0 $1 $(date -u +%H:%M:%S)" >/dev/console
+	echo "netdiag: wlan0 $1 $(date -u +%H:%M:%S)" >/dev/tty1
 }
 
 case "$1" in
 pre-up)
 	log "pre-up: starting wpa_supplicant"
-	timeout -s KILL 20 /sbin/wpa_supplicant -qq -B -iwlan0 -c"$CONF" -P"$PIDFILE" >/dev/console 2>&1
+	timeout -s KILL 20 /sbin/wpa_supplicant -qq -B -iwlan0 -c"$CONF" -P"$PIDFILE" >/dev/tty1 2>&1
 	rc=$?
 	log "pre-up: wpa_supplicant invocation returned $rc"
 
