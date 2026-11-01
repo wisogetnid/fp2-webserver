@@ -72,15 +72,25 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fairphone-fp2-image
-          path: export/
-          retention-days: 14
+          # Explicit allowlist, not the whole `export/` directory: pmbootstrap's
+          # own export step (pmb/export/symlinks.py, confirmed by reading it)
+          # unconditionally symlinks a fixed list of candidate files -
+          # <device>.img, <device>-boot.img, <device>-root.img, dtbo.img,
+          # several legacy u-boot images, lk2nd.img - regardless of whether
+          # each one actually exists for this device. Only two of those are
+          # ever used: fairphone-fp2.img (flash:rootfs) and build-info.json
+          # (provenance). lk2nd.img was flashed once and isn't needed per
+          # dispatch; everything else nothing here flashes at all.
+          path: |
+            export/fairphone-fp2.img
+            export/build-info.json
+          # Short-lived on purpose: each dispatch is flashed within minutes of
+          # completing, and GitHub's free-tier Actions storage quota (0.5 GB)
+          # is easy to exhaust if several ~1GB image artifacts stack up over a
+          # long retention window.
+          retention-days: 1
           # The image is built to carry no recoverable secret (root locked, a
           # high-entropy user password, no baked SSH host keys - see
           # tasks/plan.md, Architecture Decision 2). Artifacts still inherit
           # repository visibility, and iteration 2 puts the Wi-Fi PSK in the
           # image, so this staying private is defence in depth, not redundant.
-          #
-          # TODO(iteration 2): `export/` contains both the full disk image and
-          # the split boot/root images, so the rootfs is uploaded roughly twice.
-          # Trim this to what deploy.sh actually flashes once that procedure is
-          # settled - guessing wrong now would break the first real flash.
