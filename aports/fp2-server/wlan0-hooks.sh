@@ -49,15 +49,21 @@ pre-up)
 	rc=$?
 	log "pre-up: wpa_supplicant invocation returned $rc"
 
-	# wpa_supplicant writes $PIDFILE itself once it daemonizes (confirmed
-	# from the upstream executor source), which can happen either before
-	# or after the point where it stalls. If it's still alive under that
-	# pidfile despite the timeout above, make sure it can't go on blocking
-	# anything downstream either.
-	if [ -f "$PIDFILE" ]; then
+	# `-B` daemonizes: the wrapped command forks and the parent exits in
+	# well under a second, every time, regardless of the 20s timeout -
+	# confirmed on real hardware (console4.jpg: "returned 0" and "done"
+	# land in the same second as "starting"). So rc==0 here just means
+	# "forked successfully", NOT "20s elapsed" - treating it as the latter
+	# meant we `kill -9`'d our own freshly-backgrounded daemon about a
+	# second after launching it, before it had any chance to associate.
+	# That false positive, not the driver/firmware (both load cleanly per
+	# dmesg), is why wlan0 stayed NO-CARRIER/DOWN. Only kill when `timeout`
+	# itself actually fired: busybox `timeout -s KILL` exits 137 (128+9)
+	# when it had to signal the wrapped command, vs 0 for a normal exit.
+	if [ "$rc" -eq 137 ] && [ -f "$PIDFILE" ]; then
 		pid=$(cat "$PIDFILE" 2>/dev/null)
 		if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then
-			log "pre-up: pid $pid still alive after timeout, killing"
+			log "pre-up: pid $pid still alive after real timeout, killing"
 			kill -9 "$pid" 2>/dev/null
 		fi
 	fi
