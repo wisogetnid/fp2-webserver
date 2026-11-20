@@ -4,6 +4,18 @@
 # upgrade/reinstall) since this runs on every install, not just the first.
 
 rc-update -q add content-sync default
+# Alpine's nginx package ships /etc/nginx/http.d/default.conf with its own
+# `listen 80 default_server`, contrary to what nginx-fp2-server.conf's own
+# header used to assume (checked against source but not against a real
+# install) - real-hardware boot showed nginx refusing to start ("duplicate
+# default server for 0.0.0.0:80"). This package wants to be the actual
+# default server, not Alpine's stock page, so its own shipped default.conf
+# is removed rather than dropping `default_server` from ours. `rm -f` is
+# idempotent - safe on reinstall/upgrade.
+rm -f /etc/nginx/http.d/default.conf
+rc-update -q add nginx default
+rc-update -q add avahi-daemon default
+rc-update -q add chronyd default
 # "networking" (boot, matching Alpine's own documented convention). A prior
 # build with this line removed entirely confirmed, via repeated real-hardware
 # power-cycles, that Wi-Fi bring-up specifically (not dcron/content-sync/

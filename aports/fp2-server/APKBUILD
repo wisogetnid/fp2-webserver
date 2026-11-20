@@ -49,7 +49,7 @@
 maintainer="Tobi Vogel <wisogetnid@gmail.com>"
 pkgname=fp2-server
 pkgver=0.1.0
-pkgrel=5
+pkgrel=6
 pkgdesc="fairphone-fp2 web appliance: nginx, content-sync, hardened sshd, Wi-Fi"
 url="https://github.com/wisogetnid/fp2-webserver"
 arch="noarch"
@@ -147,7 +147,7 @@ package() {
 		"$pkgdir"/etc/init.d/netdiag
 }
 sha512sums="
-ef427b71f061f0db856ee84c0169239e9511ebd46af2057fb4d7f8c6bdfa18805dcc3edecb6c1e38c744b67e9ec973dbe2d22bbbd419d6eea11a2e9cda521b3c  nginx-fp2-server.conf
+5d3936a78a40f328ae244c940726b50eb76506841f9156e1d93cd486d5429ef0beb6d5e70d04646754fcb0164278eaa8ac288a92b11f03260465b96af2ba24c9  nginx-fp2-server.conf
 4ad1fe0804d1bb3144a75653f188f7b9483f63f336b29acd86e6a439e341d6ffe4d98081325ee8577d3ad81b4077fa9399a9118e564654985c421f3c6c61c9ca  sshd-fp2-server.conf
 f0d5981b7b9d29ce459446d87036e476e94c3c483b7848754176a7d5a4cf9a3479a9d3e36a3fd51944e84540a29593817c67ad586a49d3b5318cab8a53d05784  wpa_supplicant.conf.template
 4e87439b18bce2920e4e97d8a00ff8cdd1812abf072f65fc5752071197b232ae9d56df578f89d43e28c7771125ef4decacb14eb945dc32f0e3488281e6823f41  interfaces.wlan0
