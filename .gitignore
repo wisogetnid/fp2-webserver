@@ -35,6 +35,7 @@ venv/
 *.log
 .tmp/
 .local/
+/tarballs/
 /screenshots/*
 !/screenshots/.gitkeep
 

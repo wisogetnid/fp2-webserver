@@ -23,8 +23,12 @@ ETAG_FILE="${CONTENT_ETAG_FILE:-/var/lib/fp2-server/content.etag}"
 
 mkdir -p "$(dirname "$ETAG_FILE")"
 
-tmp_tar="$(mktemp)"
-tmp_headers="$(mktemp)"
+# Explicit templates: on the device TMPDIR is unset, so this is plain /tmp as
+# before. They exist for ci/tests/content-sync.test.sh on macOS, where a bare
+# `mktemp` ignores $TMPDIR and uses /var/folders/.../T/ - which the Claude
+# Code sandbox can't write to.
+tmp_tar="$(mktemp "${TMPDIR:-/tmp}/content-sync.XXXXXX")"
+tmp_headers="$(mktemp "${TMPDIR:-/tmp}/content-sync.XXXXXX")"
 cleanup() { rm -f "$tmp_tar" "$tmp_headers"; }
 trap cleanup EXIT
 
@@ -39,7 +43,7 @@ fi
 case "$http_code" in
 200)
 	new_etag="$(awk -F': ' 'tolower($1) == "etag" { print $2 }' "$tmp_headers" | tr -d '\r\n')"
-	tmp_extract="$(mktemp -d)"
+	tmp_extract="$(mktemp -d "${TMPDIR:-/tmp}/content-sync.XXXXXX")"
 	trap 'rm -rf "$tmp_extract"; cleanup' EXIT
 	tar -xzf "$tmp_tar" -C "$tmp_extract"
 	mkdir -p "$WEBROOT"

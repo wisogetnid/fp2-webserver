@@ -13,7 +13,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 roundtrip() {
 	value="$1"
-	f="$(mktemp)"
+	# Explicit template: macOS mktemp without one ignores $TMPDIR and uses
+	# /var/folders/.../T/, which the Claude Code sandbox can't write to.
+	f="$(mktemp "${TMPDIR:-/tmp}/wifi-escape.XXXXXX")"
 	printf 'X=PLACEHOLDER\n' >"$f"
 	escaped="$(escape_for_sed_replacement "$value")"
 	sed -i.bak -e "s/PLACEHOLDER/${escaped}/" "$f" && rm -f "$f.bak"

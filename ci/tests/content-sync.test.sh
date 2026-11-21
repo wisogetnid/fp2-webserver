@@ -9,7 +9,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 . lib/assert.sh
 
 content_sync="$(cd ../.. && pwd)/aports/fp2-server/content-sync.sh"
-work="$(mktemp -d)"
+# Explicit template: see wifi-escape.test.sh for why plain `mktemp` breaks.
+work="$(mktemp -d "${TMPDIR:-/tmp}/content-sync.XXXXXX")"
 port=18532
 
 server_pid=""

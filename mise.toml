@@ -3,12 +3,6 @@ node = "lts"
 npm = "latest"
 python = "3.13"
 
-# Claude Code's temp dir for this repo (it appends /claude-<uid>). This has
-# to come from the launch environment: Claude Code ignores CLAUDE_CODE_TMPDIR
-# set in .claude/settings.json.
-[env]
-CLAUDE_CODE_TMPDIR = "{{config_root}}/.local"
-
 [tasks."skills:add"]
 description = "Download agent skills using addyosmani/agent-skills"
 run = "npx skills add addyosmani/agent-skills"
