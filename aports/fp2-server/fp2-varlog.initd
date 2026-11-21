@@ -1,0 +1,36 @@
+#!/sbin/openrc-run
+# Mounts /var/log as tmpfs, so logs never cost eMMC writes (the same
+# hands-off-flash posture as status-json.sh's /run output), then recreates
+# the log directories daemons expect to already exist.
+#
+# Why a service and not an /etc/fstab line: fp2-server.post-install used to
+# append `tmpfs /var/log ...` to /etc/fstab, but real hardware showed the
+# line simply absent - pmbootstrap writes the image's /etc/fstab itself
+# during `pmbootstrap install`, after packages (and their post-install
+# scripts) are installed, so the appended line never survived into the
+# image. This service lives entirely inside the package, so nothing later in
+# the build can drop it.
+#
+# The directory recreation is the other half, not optional: an empty tmpfs
+# has no /var/log/nginx, and nginx refuses to start (even `nginx -t`) when it
+# can't open its error log there.
+description="Mount /var/log as tmpfs and recreate daemon log directories"
+
+depend() {
+	need localmount
+	# Before anything that writes logs: syslog (`logger`) and nginx.
+	before logger nginx
+}
+
+start() {
+	ebegin "Mounting /var/log as tmpfs"
+	# Idempotent: a service restart must not stack a second tmpfs on top
+	# (which would hide the first one's logs from everything already
+	# holding files open in it).
+	if ! mountpoint -q /var/log; then
+		mount -t tmpfs -o nosuid,nodev,noexec,size=16m tmpfs /var/log
+	fi
+	eend $? || return 1
+
+	checkpath --directory --owner nginx:nginx --mode 0755 /var/log/nginx
+}

@@ -284,6 +284,19 @@ else
     echo "FP2_WIFI_PSK not set - wpa_supplicant.conf keeps its placeholder values (Wi-Fi will not connect)"
 fi
 
+# Drop pmbootstrap's local package repo from the image's apk repositories.
+# Real hardware showed `/mnt/pmbootstrap/packages/v26.06` as the first line
+# of the flashed device's /etc/apk/repositories - a path that only exists
+# inside the build chroot, so every on-device `apk update` errors on it.
+# `pmbootstrap chroot --image` rewrites that file on entry (tasks/plan.md
+# Decision 7), so this MUST stay the last --image invocation: a later one
+# would put the line straight back. Unconditional, not wifi-only - it's
+# unknown whether install itself or only the wifi step's --image calls
+# leave the line, and ci/verify-image.sh asserts the final result either way.
+pmbootstrap chroot --image --output stdout -- \
+    sed -i '\|^/mnt/pmbootstrap/|d' /etc/apk/repositories \
+    || { dump_pmbootstrap_log; exit 1; }
+
 # `--image` mounts stay active after pmbootstrap exits - by design, so
 # repeated invocations in one session skip repeated mount/unmount overhead
 # (confirmed via pmb/chroot/shutdown.py: nothing unmounts a chroot except an

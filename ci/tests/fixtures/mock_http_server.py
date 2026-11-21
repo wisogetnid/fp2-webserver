@@ -18,6 +18,18 @@ import sys
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        # /redirect always 302s to the controlled URL, the way GitHub release
+        # asset and archive links redirect to their CDN - so the test can
+        # prove content-sync follows redirects. Deliberately carries a decoy
+        # ETag: only the final response's ETag may ever be recorded.
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/content.tar.gz")
+            self.send_header("ETag", '"redirect-decoy"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
         seen_headers_path = os.environ.get("MOCK_SEEN_IF_NONE_MATCH_FILE")
         if seen_headers_path:
             with open(seen_headers_path, "w") as hf:

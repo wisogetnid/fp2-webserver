@@ -9,15 +9,26 @@ description="Fetch and unpack the fp2-server site content (ETag-conditional, boo
 
 depend() {
 	need net
-	after chrony
 	# Time is load-bearing: the FP2 has no RTC battery, so a cold boot starts
 	# at the wrong time and TLS on the content fetch fails without chrony
 	# having already stepped the clock. See tasks/plan.md / the fp2-appliance
-	# doc's `chrony` depends note.
+	# doc's `chrony` depends note. The service is `chronyd` (what
+	# fp2-server.post-install enables) - this used to say `after chrony`,
+	# which names no service, so OpenRC silently ignored the ordering.
+	after chronyd
 	before nginx
 }
 
 start() {
+	# `after chronyd` only orders the *start* of chronyd - it doesn't mean the
+	# clock is synced yet. Wait for that explicitly, bounded: 6 tries x 10s
+	# (chronyc's default interval) = at most 60s, and only when the clock
+	# isn't already synced. On timeout, warn and try anyway - the fetch then
+	# fails loudly on TLS rather than this blocking boot.
+	ebegin "Waiting for chronyd clock sync (max 60s)"
+	chronyc waitsync 6 >/dev/null 2>&1
+	eend $? "clock not synced - content fetch may fail on TLS"
+
 	ebegin "Syncing fp2-server content"
 	/usr/libexec/fp2-server/content-sync.sh
 	eend $?

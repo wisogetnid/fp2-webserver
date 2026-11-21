@@ -1,7 +1,7 @@
 #!/bin/sh -e
 # Enable the services this package ships. Idempotent (rc-update -q add is a
-# no-op if already added; the fstab grep guards against a duplicate line on
-# upgrade/reinstall) since this runs on every install, not just the first.
+# no-op if already added) since this runs on every install, not just the
+# first.
 
 rc-update -q add content-sync default
 # Alpine's nginx package ships /etc/nginx/http.d/default.conf with its own
@@ -33,8 +33,10 @@ rc-update -q add dcron default
 # postmarketos-base's own `baselayout` subpackage depends on rather than
 # replaces - so the periodic convention is intact under postmarketOS too.
 
-grep -q '^tmpfs /var/log ' /etc/fstab 2>/dev/null || \
-	echo 'tmpfs /var/log tmpfs nosuid,nodev,noexec,size=16m 0 0' >>/etc/fstab
+# /var/log on tmpfs: a boot-runlevel service, not an /etc/fstab line -
+# pmbootstrap rewrites the image's fstab after this script runs, so an
+# appended line never reached the device (see fp2-varlog.initd's header).
+rc-update -q add fp2-varlog boot
 
 mkdir -p /var/www/localhost/htdocs
 mkdir -p /var/lib/fp2-server

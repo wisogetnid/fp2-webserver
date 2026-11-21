@@ -32,17 +32,30 @@ tmp_headers="$(mktemp "${TMPDIR:-/tmp}/content-sync.XXXXXX")"
 cleanup() { rm -f "$tmp_tar" "$tmp_headers"; }
 trap cleanup EXIT
 
+# -L: GitHub release-asset and archive URLs answer 302 to a CDN, which
+# without it surfaced as "unexpected HTTP 302" (ci/tests/content-sync.test.sh
+# scenario 5). %{http_code} is then the final response's code.
+#
+# Timeouts: this runs at boot, ordered before nginx, so an unbounded curl on
+# a half-up link or a stalled DNS lookup would hang the boot - the same class
+# of silent hang wlan0-hooks.sh exists to bound. On timeout curl exits
+# non-zero and this script fails loudly, leaving the last-good content.
 if [ -s "$ETAG_FILE" ]; then
-	http_code="$(curl -sS -w '%{http_code}' -o "$tmp_tar" -D "$tmp_headers" \
+	http_code="$(curl -sSL --connect-timeout 15 --max-time 300 \
+		-w '%{http_code}' -o "$tmp_tar" -D "$tmp_headers" \
 		-H "If-None-Match: $(cat "$ETAG_FILE")" "$CONTENT_URL")"
 else
-	http_code="$(curl -sS -w '%{http_code}' -o "$tmp_tar" -D "$tmp_headers" \
+	http_code="$(curl -sSL --connect-timeout 15 --max-time 300 \
+		-w '%{http_code}' -o "$tmp_tar" -D "$tmp_headers" \
 		"$CONTENT_URL")"
 fi
 
 case "$http_code" in
 200)
-	new_etag="$(awk -F': ' 'tolower($1) == "etag" { print $2 }' "$tmp_headers" | tr -d '\r\n')"
+	# With -L, -D holds every response's headers in order. Reset at each
+	# status line so only the final 200's ETag counts - never one left over
+	# from a redirect hop when the final response has none.
+	new_etag="$(awk -F': ' '/^HTTP\// { e = "" } tolower($1) == "etag" { e = $2 } END { print e }' "$tmp_headers" | tr -d '\r\n')"
 	tmp_extract="$(mktemp -d "${TMPDIR:-/tmp}/content-sync.XXXXXX")"
 	trap 'rm -rf "$tmp_extract"; cleanup' EXIT
 	tar -xzf "$tmp_tar" -C "$tmp_extract"

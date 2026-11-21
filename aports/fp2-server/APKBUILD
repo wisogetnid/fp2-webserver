@@ -49,7 +49,7 @@
 maintainer="Tobi Vogel <wisogetnid@gmail.com>"
 pkgname=fp2-server
 pkgver=0.1.0
-pkgrel=7
+pkgrel=8
 pkgdesc="fairphone-fp2 web appliance: nginx, content-sync, hardened sshd, Wi-Fi"
 url="https://github.com/wisogetnid/fp2-webserver"
 arch="noarch"
@@ -94,6 +94,7 @@ source="
 	content-sync.initd
 	content-sync.confd
 	status-json.sh
+	fp2-varlog.initd
 	"
 builddir="$srcdir"
 
@@ -135,6 +136,12 @@ package() {
 	# status-json.sh's own header for why nothing scrapes it automatically.
 	install -Dm755 "$srcdir"/status-json.sh \
 		"$pkgdir"/etc/periodic/15min/fp2-status
+
+	# /var/log on tmpfs plus the log dirs daemons expect - a service rather
+	# than an fstab line, since pmbootstrap rewrites the image's fstab after
+	# install. See fp2-varlog.initd's own header.
+	install -Dm755 "$srcdir"/fp2-varlog.initd \
+		"$pkgdir"/etc/init.d/fp2-varlog
 }
 sha512sums="
 5d3936a78a40f328ae244c940726b50eb76506841f9156e1d93cd486d5429ef0beb6d5e70d04646754fcb0164278eaa8ac288a92b11f03260465b96af2ba24c9  nginx-fp2-server.conf
@@ -142,8 +149,9 @@ sha512sums="
 f0d5981b7b9d29ce459446d87036e476e94c3c483b7848754176a7d5a4cf9a3479a9d3e36a3fd51944e84540a29593817c67ad586a49d3b5318cab8a53d05784  wpa_supplicant.conf.template
 4e87439b18bce2920e4e97d8a00ff8cdd1812abf072f65fc5752071197b232ae9d56df578f89d43e28c7771125ef4decacb14eb945dc32f0e3488281e6823f41  interfaces.wlan0
 6fb1db320f991702e4a25b91bb3c9e388163e57f63584b5627f5771b50d937bc6581d9527d8d300aec5b19390c3b11f00541e8ad5b619f71ab1ea563748b31f6  wlan0-hooks.sh
-22ffab51b17f630e097e233496b76318fed1d13978005095355b8d961fbac9fa2b346f7301487aa4342f06aba3dce62b57b1f50b41fe6e5a7a22ccd5bc6c34b2  content-sync.sh
-5adc864bd7a245e846ece0d241d4c34c153a819346f8bdf2f9485363c730277c29414b482a0475e5547179f7efabe3cb1ce6584fec8174d3c88df79afd64e0df  content-sync.initd
+45ee2b5185412681efe729ac5de2163511f9d4d089c59c19a29be972e47ff013080fb53c7d7a6c37ede78b6ba75bc180b333d2c76ded4fdee6dd19f23ccc7cd4  content-sync.sh
+8b20ec30cde2a835161ca1ce4a98a0256e574c6ea5438170e81aa8961f424095eccaa27ed2a11f02494786d6c0c5fd4487e1ed6fd766e24b88f54588cb317037  content-sync.initd
 d9ce2474ed09bbf607c844333733674a7350d6e7dd90cc85a08b8b72c0254b55d07e3fbb13f0ebbd7eba4f318265041c1b403dc8f44951b8fd198041c42d4f53  content-sync.confd
-11980d2af4703dd71175b43753f7a409e3fbcdbf363aa3766c31b0d7b23414822b402378ab95e481829cd0139698b8552e76066819b2a2735d03f09ddb41bb2a  status-json.sh
+ec6b7086e346458a3181a805ac53adecdebc8eb5c34943bf699fe810ed9b663c1b0424f4dad6a34f532f8e7128f2e467a64c8644e87e157d5551843750721823  status-json.sh
+11ea2aa8be3dce72a1ae41b4b00b0a4ee63c1cca1fdd61f6e302b5159eef22ad445f2c9c2fe619289893ff45152059556c344d5a367491e175ee50131f59c9f9  fp2-varlog.initd
 "

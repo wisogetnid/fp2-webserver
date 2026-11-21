@@ -95,4 +95,17 @@ printf '500\n\n\n' >"$control_file"
 assert_status 1 "HTTP 500 makes content-sync exit non-zero" run_sync
 assert_eq "$(cat "$webroot/site/index.html")" "<h1>v2</h1>" "a failed fetch leaves the last-good content in place"
 
+echo "=== scenario 5: redirected URL (302 -> 200) - followed, final ETag recorded ==="
+# GitHub release-asset and archive URLs answer 302 to a CDN; without -L,
+# content-sync treated that as "unexpected HTTP 302" and never fetched.
+mkdir -p "$work/src_v3/site"
+echo "<h1>v3</h1>" >"$work/src_v3/site/index.html"
+tar -C "$work/src_v3" -czf "$work/v3.tar.gz" site
+redirect_confd="$work/confd_redirect"
+sed "s|/content.tar.gz|/redirect|" "$confd" >"$redirect_confd"
+printf '200\n"v3etag"\n%s\n' "$work/v3.tar.gz" >"$control_file"
+CONTENT_SYNC_CONFD="$redirect_confd" sh "$content_sync" || true
+assert_eq "$(cat "$webroot/site/index.html")" "<h1>v3</h1>" "redirect followed: webroot updated to v3"
+assert_eq "$(cat "$etag_file")" '"v3etag"' "ETag comes from the final response, not the redirect's decoy"
+
 assert_report
