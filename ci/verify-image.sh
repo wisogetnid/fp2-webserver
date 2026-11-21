@@ -153,6 +153,28 @@ echo "--- /var/log tmpfs service ---"
 }
 echo "fp2-varlog enabled in boot runlevel"
 
+echo "--- root filesystem grow service ---"
+# Real hardware: the initramfs grew the root partition but left ext4 at the
+# image's 484 MB, so the first content push ran out of space. fp2-growroot
+# is the fallback; assert it's enabled and resize2fs is actually present.
+[ -L "$mnt/etc/runlevels/boot/fp2-growroot" ] || {
+    echo "ERROR: fp2-growroot is not enabled in the boot runlevel" >&2
+    exit 1
+}
+# Skip a symlinked sbin dir: under merged /usr it may be an ABSOLUTE link,
+# which on this loop mount resolves against the build runner's own /usr/sbin
+# (which has resize2fs) - a false pass for an image that lacks it.
+resize2fs_found=""
+for d in "$mnt/usr/sbin" "$mnt/sbin"; do
+    [ -L "$d" ] && continue
+    [ -f "$d/resize2fs" ] && resize2fs_found="$d/resize2fs"
+done
+[ -n "$resize2fs_found" ] || {
+    echo "ERROR: resize2fs not found in the image (e2fsprogs-extra missing?)" >&2
+    exit 1
+}
+echo "fp2-growroot enabled in boot runlevel, resize2fs present"
+
 echo "--- wpa_supplicant.conf ---"
 wpa_conf="$mnt/etc/wpa_supplicant/wpa_supplicant.conf"
 if [ "$wifi_expected" = 1 ]; then

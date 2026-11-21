@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+# Grows / to fill its partition on every boot - a no-op once it already does.
+# Fallback for pmOS's initramfs resize, which on real hardware grew the
+# partition but not the filesystem; see growroot.sh's own header.
+description="Grow the root filesystem to fill its partition (no-op once it does)"
+
+depend() {
+	# Root must be mounted read-write before an online grow.
+	need localmount
+}
+
+start() {
+	ebegin "Growing root filesystem to fill its partition"
+	# resize2fs's own output says either "Nothing to do!" or the new size -
+	# both worth keeping on the console, not discarding.
+	/usr/libexec/fp2-server/growroot.sh
+	eend $?
+}

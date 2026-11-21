@@ -21,6 +21,60 @@ arg "<ssid>" help="Wi-Fi SSID"
 # separately is what lets them silently drift out of sync with each other.
 run = "python3 -c 'import hashlib, os; ssid = os.environ[\"usage_ssid\"]; psk = hashlib.pbkdf2_hmac(\"sha1\", os.environ[\"usage_passphrase\"].encode(), ssid.encode(), 4096, 32).hex(); print(f\"ssid={ssid}\"); print(f\"psk={psk}\")'"
 
+[tasks."content:push"]
+description = "Replace the FP2's website with a static-site tarball (e.g. tarballs/bob.metawave.ch-…-1600px.tar.gz) over SSH. Asks for the device user's sudo password once. Usage: mise run content:push <tarball> [target=user@fairphone-fp2.local]"
+usage = '''
+arg "<tarball>" help="gzipped tar of a static site, with index.html at its top level"
+arg "<target>" help="SSH target of the device" default="user@fairphone-fp2.local"
+'''
+# Manual publish path, for until CONTENT_URL is wired in: once it is,
+# content-sync's boot-time fetch replaces whatever this pushed (see
+# docs/ideas/fp2-appliance.md - the pull model is the durable one).
+# Mirrors content-sync.sh's own semantics: extract to a staging dir first,
+# and only clear + replace the webroot once extraction succeeded, so a bad
+# upload never leaves the site empty.
+run = '''
+set -eu
+tarball="$usage_tarball"
+target="$usage_target"
+webroot=/var/www/localhost/htdocs
+remote_file=fp2-content-push.tgz
+
+[ -f "$tarball" ] || { echo "ERROR: $tarball not found" >&2; exit 1; }
+# Preflight, before anything touches the device: without a top-level
+# index.html, nginx answers 403 for / - and the live site would already be
+# gone. Covered by ci/tests/content-push-task.test.sh.
+tar -tzf "$tarball" | grep -qxE '(\./)?index\.html' || {
+  echo "ERROR: $tarball has no top-level index.html - not a site tarball, refusing to push" >&2
+  exit 1
+}
+
+echo "uploading $(du -h "$tarball" | cut -f1) to $target ..."
+ssh "$target" "cat > $remote_file" < "$tarball"
+
+# Runs as root on the device, as `sudo sh -c '<script>' sh <file>`: the
+# script must contain no single quotes. The file path is $1, expanded by the
+# remote user's shell ($PWD = their home, where the upload landed).
+install_script="set -e
+staging=\$(mktemp -d)
+trap \"rm -rf \$staging\" EXIT
+tar -xzf \"\$1\" -C \$staging
+find $webroot -mindepth 1 -delete
+cp -a \$staging/. $webroot/"
+# -t: sudo needs a terminal to ask for the password.
+ssh -t "$target" "sudo sh -c '$install_script' sh \"\$PWD/$remote_file\"; rc=\$?; rm -f $remote_file; exit \$rc"
+
+# Verify the value, not the exit code: the site must actually answer 200.
+host="${target#*@}"
+code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://$host/" || true)"
+if [ "$code" = 200 ]; then
+  echo "published: http://$host/ answers 200"
+else
+  echo "ERROR: http://$host/ answered '$code' after the push, expected 200" >&2
+  exit 1
+fi
+'''
+
 [tasks."test"]
 description = "Run the ci/ test suite (no chroot, no pmbootstrap, no network - see ci/tests/)"
 run = "bash ci/tests/run.sh"

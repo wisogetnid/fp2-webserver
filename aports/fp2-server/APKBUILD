@@ -49,7 +49,7 @@
 maintainer="Tobi Vogel <wisogetnid@gmail.com>"
 pkgname=fp2-server
 pkgver=0.1.0
-pkgrel=8
+pkgrel=9
 pkgdesc="fairphone-fp2 web appliance: nginx, content-sync, hardened sshd, Wi-Fi"
 url="https://github.com/wisogetnid/fp2-webserver"
 arch="noarch"
@@ -71,12 +71,17 @@ options="!check"
 #
 # openssh-server-pam already comes from postmarketos-base unconditionally -
 # not re-listed here. Everything below is genuinely additional for UI=none.
+#
+# e2fsprogs-extra: resize2fs, for fp2-growroot. It happened to be present on
+# the device already, but nothing here confirmed which package pulled it in -
+# listed explicitly so growroot never depends on that staying true.
 depends="
 	avahi
 	chrony
 	curl
 	dcron
 	dcron-openrc
+	e2fsprogs-extra
 	iw
 	nginx
 	wireless-tools
@@ -95,6 +100,8 @@ source="
 	content-sync.confd
 	status-json.sh
 	fp2-varlog.initd
+	growroot.sh
+	fp2-growroot.initd
 	"
 builddir="$srcdir"
 
@@ -142,6 +149,14 @@ package() {
 	# install. See fp2-varlog.initd's own header.
 	install -Dm755 "$srcdir"/fp2-varlog.initd \
 		"$pkgdir"/etc/init.d/fp2-varlog
+
+	# Grow / to fill its partition every boot (no-op once it does) - the
+	# initramfs grew the partition but not the filesystem on real hardware.
+	# See growroot.sh's own header.
+	install -Dm755 "$srcdir"/growroot.sh \
+		"$pkgdir"/usr/libexec/fp2-server/growroot.sh
+	install -Dm755 "$srcdir"/fp2-growroot.initd \
+		"$pkgdir"/etc/init.d/fp2-growroot
 }
 sha512sums="
 5d3936a78a40f328ae244c940726b50eb76506841f9156e1d93cd486d5429ef0beb6d5e70d04646754fcb0164278eaa8ac288a92b11f03260465b96af2ba24c9  nginx-fp2-server.conf
@@ -154,4 +169,6 @@ f0d5981b7b9d29ce459446d87036e476e94c3c483b7848754176a7d5a4cf9a3479a9d3e36a3fd519
 d9ce2474ed09bbf607c844333733674a7350d6e7dd90cc85a08b8b72c0254b55d07e3fbb13f0ebbd7eba4f318265041c1b403dc8f44951b8fd198041c42d4f53  content-sync.confd
 ec6b7086e346458a3181a805ac53adecdebc8eb5c34943bf699fe810ed9b663c1b0424f4dad6a34f532f8e7128f2e467a64c8644e87e157d5551843750721823  status-json.sh
 11ea2aa8be3dce72a1ae41b4b00b0a4ee63c1cca1fdd61f6e302b5159eef22ad445f2c9c2fe619289893ff45152059556c344d5a367491e175ee50131f59c9f9  fp2-varlog.initd
+8a0ae73443a12f6d8b6c92cebe0f5f226f8db119681da9747daaf3d922f843ec000934dff5d994d64ed2cdf15a3cfd47f58aeebd2467a55c658119fb28576a6d  growroot.sh
+8e7e1e006a1d60abc2fea592b7c83afaeb4860accf6f372d9fbd7385550e56efc2975ff7bb2126a3ee173d5e5f9e908d513e6038bcec57dac2da72d1c4b43e5f  fp2-growroot.initd
 "

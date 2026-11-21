@@ -37,6 +37,9 @@ rc-update -q add dcron default
 # pmbootstrap rewrites the image's fstab after this script runs, so an
 # appended line never reached the device (see fp2-varlog.initd's header).
 rc-update -q add fp2-varlog boot
+# Grow / to fill its partition - pmOS's initramfs grew the partition but not
+# the filesystem on real hardware (see growroot.sh's own header).
+rc-update -q add fp2-growroot boot
 
 mkdir -p /var/www/localhost/htdocs
 mkdir -p /var/lib/fp2-server
