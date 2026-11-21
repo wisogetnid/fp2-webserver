@@ -25,8 +25,6 @@ rc-update -q add chronyd default
 # `use wifi` - see interfaces.wlan0's and wlan0-hooks.sh's own headers.
 rc-update -q add networking boot
 rc-update -q add dcron default
-# Temporary debug tooling, not a feature - see netdiag.sh's own header.
-rc-update -q add netdiag default
 
 # Confirmed against actual source (not yet built/booted here, but this
 # specific point checked directly): Alpine's dcron APKBUILD ships exactly
