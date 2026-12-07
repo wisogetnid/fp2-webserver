@@ -3,7 +3,13 @@
 # no-op if already added) since this runs on every install, not just the
 # first.
 
-rc-update -q add content-sync default
+# content-sync is deliberately NOT enabled at boot: content is published
+# manually for now (`mise run content:push`, or `sudo fp2-sync` /
+# `sudo rc-service content-sync start` on the device) until it's clear how
+# the boot-time pull should work. The service file still ships, so
+# re-enabling it later is a one-line `rc-update add content-sync default`
+# here. ci/verify-image.sh asserts it stays out of the default runlevel.
+#
 # Alpine's nginx package ships /etc/nginx/http.d/default.conf with its own
 # `listen 80 default_server`, contrary to what nginx-fp2-server.conf's own
 # header used to assume (checked against source but not against a real

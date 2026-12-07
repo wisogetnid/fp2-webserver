@@ -143,6 +143,17 @@ if grep -q '^/mnt/pmbootstrap' "$repos"; then
 fi
 echo "no local build repo in /etc/apk/repositories"
 
+echo "--- content-sync not at boot ---"
+# Content is published manually for now (fp2-server.post-install). Assert
+# the service didn't sneak back into a runlevel, rather than trusting that.
+for rl in boot default; do
+    if [ -e "$mnt/etc/runlevels/$rl/content-sync" ] || [ -L "$mnt/etc/runlevels/$rl/content-sync" ]; then
+        echo "ERROR: content-sync is enabled in the $rl runlevel - it should be manual-only" >&2
+        exit 1
+    fi
+done
+echo "content-sync not enabled in any runlevel"
+
 echo "--- /var/log tmpfs service ---"
 # An fstab line for this never survived pmbootstrap's own fstab generation
 # (real hardware: tmpfs line absent, logs on eMMC). fp2-varlog replaces it;

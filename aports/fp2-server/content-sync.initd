@@ -5,6 +5,10 @@
 # is the recovery path (return to current content unattended after a power
 # cut or reflash), not the publish path (that's `fp2-sync` over SSH, on
 # demand).
+#
+# CURRENTLY NOT ENABLED AT BOOT (see fp2-server.post-install): content is
+# published manually for now. Run it by hand with
+# `sudo rc-service content-sync start` to get the clock-sync wait below.
 description="Fetch and unpack the fp2-server site content (ETag-conditional, boot-time recovery only)"
 
 depend() {

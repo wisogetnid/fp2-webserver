@@ -7,19 +7,72 @@ python = "3.13"
 description = "Download agent skills using addyosmani/agent-skills"
 run = "npx skills add addyosmani/agent-skills"
 
-[tasks."wifi:psk"]
-description = "Derive a WPA-PSK hex key from a passphrase and SSID (same algorithm as wpa_passphrase), printing both fields. Usage: mise run wifi:psk <passphrase> <ssid>"
+[tasks."wifi:set"]
+description = "Set the FP2's Wi-Fi network (replaces any previous one) over SSH - normally over USB right after flashing. Asks for the Wi-Fi passphrase and the device user's sudo password. Usage: mise run wifi:set <ssid> [target=user@172.16.42.1]"
 usage = '''
-arg "<passphrase>" help="Wi-Fi passphrase"
 arg "<ssid>" help="Wi-Fi SSID"
+arg "<target>" help="SSH target of the device" default="user@172.16.42.1"
 '''
-# Prints both ssid= and psk= - the SSID is PBKDF2's salt here, not just a
-# label, so the derived key only ever works paired with this exact SSID
-# (see ci/build-image.sh's "Wi-Fi PSK" preflight comment). Printing both
-# together is what you copy into the two GitHub secrets (secrets.WIFI_SSID,
-# secrets.WIFI_PSK) - both secrets, precisely because generating them
-# separately is what lets them silently drift out of sync with each other.
-run = "python3 -c 'import hashlib, os; ssid = os.environ[\"usage_ssid\"]; psk = hashlib.pbkdf2_hmac(\"sha1\", os.environ[\"usage_passphrase\"].encode(), ssid.encode(), 4096, 32).hex(); print(f\"ssid={ssid}\"); print(f\"psk={psk}\")'"
+# The image carries no Wi-Fi config (tasks/spec-wifi-post-flash.md); this is
+# the post-flash step that adds one, and it must be repeated after every
+# flash:rootfs (that overwrites userdata). Default target is USB networking,
+# the only way in before Wi-Fi exists; pass user@fairphone-fp2.local to
+# switch networks later over the current Wi-Fi (the session drops when the
+# network changes - expected).
+#
+# The PSK is derived HERE (PBKDF2-SHA1, 4096 rounds, SSID as salt - the same
+# as wpa_passphrase), so the raw passphrase never leaves the Mac: it goes to
+# python3 on stdin, never argv or env. The SSID is sent as hex, so no byte in
+# it needs escaping anywhere. What reaches ssh's stdin is exactly: the sudo
+# password (consumed by `sudo -S`), then `ssid_hex=` and `psk=` for
+# aports/fp2-server/fp2-wifi.sh. Covered by ci/tests/wifi-set-task.test.sh,
+# which pins the derivation to the IEEE 802.11i reference vector.
+#
+# Prompts don't echo on a TTY; with stdin not a TTY (the test) they're plain
+# line reads.
+run = '''
+set -eu
+ssid="$usage_ssid"
+target="$usage_target"
+[ -n "$ssid" ] || { echo "ERROR: empty SSID" >&2; exit 1; }
+
+ask() {
+  if [ -t 0 ]; then
+    printf '%s: ' "$1" >&2
+    trap 'stty echo' EXIT INT TERM
+    stty -echo
+    IFS= read -r answer || answer=""
+    stty echo
+    trap - EXIT INT TERM
+    printf '\n' >&2
+  else
+    IFS= read -r answer || answer=""
+  fi
+}
+
+ask "Wi-Fi passphrase for $ssid"
+payload="$(printf '%s\n' "$answer" | python3 -c '
+import hashlib, os, sys
+ssid = os.environb[b"usage_ssid"]
+pw = sys.stdin.readline().rstrip("\n")
+if not 1 <= len(ssid) <= 32:
+    sys.exit("ERROR: SSID must be 1..32 bytes, got %d" % len(ssid))
+if not (8 <= len(pw) <= 63 and all(32 <= ord(c) <= 126 for c in pw)):
+    sys.exit("ERROR: WPA passphrase must be 8..63 printable ASCII characters")
+psk = hashlib.pbkdf2_hmac("sha1", pw.encode(), ssid, 4096, 32).hex()
+print("ssid_hex=" + ssid.hex())
+print("psk=" + psk)
+')"
+answer=""
+
+ask "sudo password for $target"
+sudo_pw="$answer"
+answer=""
+[ -n "$sudo_pw" ] || { echo "ERROR: empty sudo password" >&2; exit 1; }
+
+echo "configuring Wi-Fi on $target ..." >&2
+{ printf '%s\n' "$sudo_pw"; printf '%s\n' "$payload"; } | ssh "$target" 'sudo -S -p "" fp2-wifi'
+'''
 
 [tasks."content:push"]
 description = "Replace the FP2's website with a static-site tarball (e.g. tarballs/bob.metawave.ch-…-1600px.tar.gz) over SSH. Asks for the device user's sudo password once. Usage: mise run content:push <tarball> [target=user@fairphone-fp2.local]"

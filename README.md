@@ -98,8 +98,8 @@ expecting to reach it.
    rc-status
    ```
    `sshd`, `nginx`, `wpa_supplicant`, `avahi`, `chrony`, and `dcron` should
-   all show as started. `content-sync` showing failed is expected until
-   `CONTENT_URL` is configured — see "Updating Content" below.
+   all show as started. `content-sync` isn't listed: it's not enabled at
+   boot for now — see "Updating Content" below.
 4. **Confirm Wi-Fi actually associated** (the one thing nothing before a
    real boot could verify):
    ```bash
@@ -116,8 +116,17 @@ expecting to reach it.
 The appliance pulls site content from a tarball URL you control, fetched
 conditionally via ETag so an unchanged tarball costs no writes — see
 `aports/fp2-server/content-sync.sh`. The same script is installed as both
-the boot-time recovery path and `fp2-sync`, the on-demand publish command
-run over SSH, so behaviour never drifts between the two.
+the `content-sync` OpenRC service and `fp2-sync`, the on-demand publish
+command run over SSH, so behaviour never drifts between the two.
+
+**Manual only for now:** `content-sync` is shipped but not enabled at boot,
+so nothing fetches content on its own. Publish with
+`mise run content:push <tarball>`, or run `sudo fp2-sync` (or
+`sudo rc-service content-sync start`, which first waits for clock sync) on
+the device. To bring back the boot-time pull, re-add
+`rc-update -q add content-sync default` to
+`aports/fp2-server/fp2-server.post-install` and drop the matching check in
+`ci/verify-image.sh`.
 
 **Not yet wired through the build pipeline or GitHub secrets** (unlike the
 Wi-Fi SSID/PSK): `CONTENT_URL` ships empty in

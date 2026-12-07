@@ -6,6 +6,8 @@
 # content unattended), and /usr/bin/fp2-sync, the same script invoked on
 # demand over SSH (the publish path). One script, two entry points, so
 # behaviour never drifts between the two - see docs/ideas/fp2-appliance.md.
+# The OpenRC service is currently NOT enabled at boot (see
+# fp2-server.post-install) - both entry points are manual for now.
 #
 # No polling timer calls this: the device performs no writes in steady state.
 set -eu
