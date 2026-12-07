@@ -34,17 +34,33 @@
 # produced none of these breadcrumbs at all, despite ifupdown-ng's own
 # "wlan0 ..." status line and udhcpc's messages (both inherited-stdout, not
 # an explicit /dev/console open) showing up fine in the same boot.
-CONF=/etc/wpa_supplicant/wpa_supplicant.conf
-PIDFILE=/run/wpa_supplicant.wlan0.pid
+#
+# The image ships NO Wi-Fi config (tasks/spec-wifi-post-flash.md): until
+# `fp2-wifi` writes one after flashing, pre-up skips wpa_supplicant entirely
+# instead of starting it against a missing file. DHCP (`use dhcp` in
+# interfaces) still runs, but as `udhcpc -b` - backgrounded, so it can't
+# block boot (confirmed on hardware, tasks/todo.md Task 1).
+#
+# The FP2_* overrides exist only so ci/tests/wlan0-hooks.test.sh can run this
+# on macOS - same pattern as content-sync.sh's CONTENT_SYNC_CONFD. The
+# defaults are exactly the installed behaviour.
+CONF="${FP2_WIFI_CONF:-/etc/wpa_supplicant/wpa_supplicant.conf}"
+PIDFILE="${FP2_WPA_PIDFILE:-/run/wpa_supplicant.wlan0.pid}"
+WPA_SUPPLICANT="${FP2_WPA_SUPPLICANT:-/sbin/wpa_supplicant}"
+OUT="${FP2_NETDIAG_OUT:-/dev/tty1}"
 
 log() {
-	echo "netdiag: wlan0 $1 $(date -u +%H:%M:%S)" >/dev/tty1
+	echo "netdiag: wlan0 $1 $(date -u +%H:%M:%S)" >>"$OUT"
 }
 
 case "$1" in
 pre-up)
+	if ! grep -q '^[[:space:]]*network=' "$CONF" 2>/dev/null; then
+		log "pre-up: no Wi-Fi configured (run fp2-wifi), skipping wpa_supplicant"
+		exit 0
+	fi
 	log "pre-up: starting wpa_supplicant"
-	timeout -s KILL 20 /sbin/wpa_supplicant -qq -B -iwlan0 -c"$CONF" -P"$PIDFILE" >/dev/tty1 2>&1
+	timeout -s KILL 20 "$WPA_SUPPLICANT" -qq -B -iwlan0 -c"$CONF" -P"$PIDFILE" >>"$OUT" 2>&1
 	rc=$?
 	log "pre-up: wpa_supplicant invocation returned $rc"
 

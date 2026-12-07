@@ -77,19 +77,11 @@ echo "expected SSH key fingerprint: $expected_fp"
 # a file-read one - `sudo cat` on individual commands would not fix it. Run it
 # all as one root shell instead. Values are passed as positional args, not
 # exported env vars, so this has no dependency on sudo's env_reset policy.
-#
-# wifi_expected: whether build-image.sh substituted real Wi-Fi credentials
-# (FP2_WIFI_PSK is inherited from its environment). Checked here, against the
-# read-only mount, because build-image.sh's own in-chroot grep can't tell
-# "no placeholder left" apart from "pmbootstrap chroot itself failed".
-wifi_expected=0
-[ -n "${FP2_WIFI_PSK:-}" ] && wifi_expected=1
 
-sudo bash -s "$mnt" "$expected_fp" "$wifi_expected" <<'ROOTSCRIPT'
+sudo bash -s "$mnt" "$expected_fp" <<'ROOTSCRIPT'
 set -euo pipefail
 mnt="$1"
 expected_fp="$2"
-wifi_expected="$3"
 
 echo "--- authorized_keys fingerprint ---"
 authorized_keys="$mnt/home/user/.ssh/authorized_keys"
@@ -186,18 +178,27 @@ done
 }
 echo "fp2-growroot enabled in boot runlevel, resize2fs present"
 
-echo "--- wpa_supplicant.conf ---"
-wpa_conf="$mnt/etc/wpa_supplicant/wpa_supplicant.conf"
-if [ "$wifi_expected" = 1 ]; then
-    [ -s "$wpa_conf" ] || { echo "ERROR: $wpa_conf is missing or empty" >&2; exit 1; }
-    if grep -q PLACEHOLDER "$wpa_conf"; then
-        echo "ERROR: $wpa_conf still contains a PLACEHOLDER despite Wi-Fi credentials being set" >&2
-        exit 1
-    fi
-    echo "Wi-Fi credentials substituted (no PLACEHOLDER left)"
-else
-    echo "Wi-Fi credentials not set for this build - placeholders expected, not checked"
+echo "--- no Wi-Fi credential in the image ---"
+# The image must never carry a Wi-Fi credential: the device gets one after
+# flashing via `mise run wifi:set` (tasks/spec-wifi-post-flash.md), written
+# by fp2-wifi - which therefore has to be present.
+[ -x "$mnt/usr/bin/fp2-wifi" ] || {
+    echo "ERROR: /usr/bin/fp2-wifi missing or not executable - no way to set up Wi-Fi after flashing" >&2
+    exit 1
+}
+[ ! -e "$mnt/etc/wpa_supplicant/wpa_supplicant.conf" ] || {
+    echo "ERROR: /etc/wpa_supplicant/wpa_supplicant.conf exists in the image - it must only be written on the device" >&2
+    exit 1
+}
+# Belt and braces: any psk= line anywhere under /etc fails the build.
+# -I skips binaries; -s hides unreadable-file noise. Values never printed.
+psk_lines="$(grep -rIsnE '^[[:space:]]*psk=' "$mnt/etc" || true)"
+if [ -n "$psk_lines" ]; then
+    echo "ERROR: Wi-Fi credential found in the image (values not shown):" >&2
+    printf '%s\n' "$psk_lines" | cut -d: -f1,2 >&2
+    exit 1
 fi
+echo "fp2-wifi present; no wpa_supplicant.conf and no psk= line under /etc"
 
 echo "--- resolv.conf (informational, not an assertion) ---"
 # pmbootstrap copies the BUILD RUNNER's own /etc/resolv.conf into the image.

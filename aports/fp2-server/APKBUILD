@@ -7,20 +7,14 @@
 # status.json telemetry on tmpfs. See docs/ideas/fp2-appliance.md for the
 # full rationale.
 #
-# NOT YET WIRED IN: this directory is this repo's own tracked copy of the
-# aport, not yet a package pmbootstrap knows how to build. ci/build-image.sh
-# still needs a step that copies this directory into the pmaports checkout
-# pmbootstrap manages (`pmbootstrap config aports`) before `pmbootstrap build
-# fp2-server && pmbootstrap install --add fp2-server`, and a further step
-# that substitutes the real SSID/PSK into the installed image's copy of
-# wpa_supplicant.conf.template from the values ci/build-image.sh's "Wi-Fi
-# PSK" preflight block already stages. Neither of those exists yet - but the
-# discovery mechanism for the first step is confirmed, not assumed:
-# pmbootstrap's pkgrepo_iter_package_dirs() (pmb/core/pkgrepo.py) does an
-# os.walk() over every configured aports path and treats any directory
-# containing an APKBUILD as a package, no registration/index needed - so
-# copying this directory anywhere under the checkout pmbootstrap manages is
-# genuinely sufficient.
+# WIRED IN: ci/build-image.sh copies this directory into the pmaports
+# checkout pmbootstrap manages, then runs `pmbootstrap build fp2-server` and
+# `pmbootstrap install --add fp2-server`. That's sufficient on its own:
+# pmbootstrap's pkgrepo_iter_package_dirs() (pmb/core/pkgrepo.py) os.walk()s
+# every configured aports path and treats any directory containing an
+# APKBUILD as a package. No Wi-Fi credential is ever substituted in: the
+# image ships none, and `fp2-wifi` writes one after flashing (see
+# tasks/spec-wifi-post-flash.md).
 #
 # UNVERIFIED: nothing here has been built with abuild or booted on real
 # hardware yet (matching this project's own "Deliberately left unchecked"
@@ -49,7 +43,7 @@
 maintainer="Tobi Vogel <wisogetnid@gmail.com>"
 pkgname=fp2-server
 pkgver=0.1.0
-pkgrel=9
+pkgrel=11
 pkgdesc="fairphone-fp2 web appliance: nginx, content-sync, hardened sshd, Wi-Fi"
 url="https://github.com/wisogetnid/fp2-webserver"
 arch="noarch"
@@ -92,9 +86,9 @@ install="$pkgname.post-install"
 source="
 	nginx-fp2-server.conf
 	sshd-fp2-server.conf
-	wpa_supplicant.conf.template
 	interfaces.wlan0
 	wlan0-hooks.sh
+	fp2-wifi.sh
 	content-sync.sh
 	content-sync.initd
 	content-sync.confd
@@ -116,20 +110,21 @@ package() {
 	install -Dm644 "$srcdir"/sshd-fp2-server.conf \
 		"$pkgdir"/etc/ssh/sshd_config.d/fp2-server.conf
 
-	# Wi-Fi: ships the config *shape* and the service wiring. The real
-	# SSID/PSK are never in this package - see wpa_supplicant.conf.template's
-	# own header comment for exactly where that substitution needs to happen.
-	# interfaces.wlan0 points ifupdown-ng's wifi executor at this same file
-	# (wifi-config-path) rather than duplicating the SSID/PSK a second time.
-	install -Dm600 "$srcdir"/wpa_supplicant.conf.template \
-		"$pkgdir"/etc/wpa_supplicant/wpa_supplicant.conf
+	# Wi-Fi: ships the service wiring and the setup tool, never a config.
+	# /etc/wpa_supplicant/wpa_supplicant.conf is deliberately NOT owned by
+	# this package - a cached .apk must never hold a credential. fp2-wifi
+	# (run after flashing, via `mise run wifi:set`) is the only thing that
+	# writes it; wlan0-hooks.sh skips wpa_supplicant until it exists.
 	install -Dm644 "$srcdir"/interfaces.wlan0 \
 		"$pkgdir"/etc/network/interfaces
 	install -Dm755 "$srcdir"/wlan0-hooks.sh \
 		"$pkgdir"/usr/libexec/fp2-server/wlan0-hooks.sh
+	install -Dm755 "$srcdir"/fp2-wifi.sh \
+		"$pkgdir"/usr/bin/fp2-wifi
 
-	# content-sync / fp2-sync: one script, two entry points (boot-time
-	# recovery, on-demand publish) - see content-sync.sh's own header.
+	# content-sync / fp2-sync: one script, two entry points (OpenRC service,
+	# on-demand publish) - see content-sync.sh's own header. The service is
+	# shipped but not enabled at boot (see fp2-server.post-install).
 	install -Dm755 "$srcdir"/content-sync.sh \
 		"$pkgdir"/usr/libexec/fp2-server/content-sync.sh
 	install -d "$pkgdir"/usr/bin
@@ -161,11 +156,11 @@ package() {
 sha512sums="
 5d3936a78a40f328ae244c940726b50eb76506841f9156e1d93cd486d5429ef0beb6d5e70d04646754fcb0164278eaa8ac288a92b11f03260465b96af2ba24c9  nginx-fp2-server.conf
 4ad1fe0804d1bb3144a75653f188f7b9483f63f336b29acd86e6a439e341d6ffe4d98081325ee8577d3ad81b4077fa9399a9118e564654985c421f3c6c61c9ca  sshd-fp2-server.conf
-f0d5981b7b9d29ce459446d87036e476e94c3c483b7848754176a7d5a4cf9a3479a9d3e36a3fd51944e84540a29593817c67ad586a49d3b5318cab8a53d05784  wpa_supplicant.conf.template
 4e87439b18bce2920e4e97d8a00ff8cdd1812abf072f65fc5752071197b232ae9d56df578f89d43e28c7771125ef4decacb14eb945dc32f0e3488281e6823f41  interfaces.wlan0
-6fb1db320f991702e4a25b91bb3c9e388163e57f63584b5627f5771b50d937bc6581d9527d8d300aec5b19390c3b11f00541e8ad5b619f71ab1ea563748b31f6  wlan0-hooks.sh
-45ee2b5185412681efe729ac5de2163511f9d4d089c59c19a29be972e47ff013080fb53c7d7a6c37ede78b6ba75bc180b333d2c76ded4fdee6dd19f23ccc7cd4  content-sync.sh
-8b20ec30cde2a835161ca1ce4a98a0256e574c6ea5438170e81aa8961f424095eccaa27ed2a11f02494786d6c0c5fd4487e1ed6fd766e24b88f54588cb317037  content-sync.initd
+1b1db1e6ba32b8b9d4ea35d10b273a0481df0d88696c8ea37dfb574b0236f6c6edd860a54426ce42eb51022317d55739450f24ef79cc5cd1bfb36cf4e7a0bf0e  wlan0-hooks.sh
+7952f6009aa98ccf9356f9e8c48373b7bfb5f213223c107744a9d414e17fc669922298c52e34b7080cac6015855180353957887a10d964ce2092f25aa0005b12  fp2-wifi.sh
+cdbb656b74924eaf31ba6e2c6ff2fca955423d9b41df01ddf8ac2fb27f0bd59a0872bd085e5dcabb5dc53a1ce1ad01679e5d4ce14c0a33a804e49733ff13998f  content-sync.sh
+3b5ad5273a6cbb1feb9ba1986918024dec348c2555efd595d957e891a11ef57a2d48b252503df18250025703f71dd5dde01209dfde2834654383ad2b82e32285  content-sync.initd
 d9ce2474ed09bbf607c844333733674a7350d6e7dd90cc85a08b8b72c0254b55d07e3fbb13f0ebbd7eba4f318265041c1b403dc8f44951b8fd198041c42d4f53  content-sync.confd
 ec6b7086e346458a3181a805ac53adecdebc8eb5c34943bf699fe810ed9b663c1b0424f4dad6a34f532f8e7128f2e467a64c8644e87e157d5551843750721823  status-json.sh
 11ea2aa8be3dce72a1ae41b4b00b0a4ee63c1cca1fdd61f6e302b5159eef22ad445f2c9c2fe619289893ff45152059556c344d5a367491e175ee50131f59c9f9  fp2-varlog.initd
