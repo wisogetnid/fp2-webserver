@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression test for the `wifi:set` mise task (mise.toml). A fake `ssh`
+# Regression test for the `wifi:set` mise task (scripts/wifi-set.sh). A fake `ssh`
 # first on PATH records its argv and stdin, so this checks exactly what would
 # reach the phone - no device needed:
 #   - the PSK derivation is pinned to the IEEE 802.11i / hostapd reference

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression test for the `content:push` mise task (mise.toml). Only the
+# Regression test for the `content:push` mise task (scripts/content-push.sh). Only the
 # local preflight is tested here - the upload itself needs a real device.
 # What matters is that a tarball which isn't a site (no top-level
 # index.html) is refused BEFORE anything reaches the phone: pushing one would

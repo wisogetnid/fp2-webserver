@@ -13,66 +13,8 @@ usage = '''
 arg "<ssid>" help="Wi-Fi SSID"
 arg "<target>" help="SSH target of the device" default="user@172.16.42.1"
 '''
-# The image carries no Wi-Fi config (tasks/spec-wifi-post-flash.md); this is
-# the post-flash step that adds one, and it must be repeated after every
-# flash:rootfs (that overwrites userdata). Default target is USB networking,
-# the only way in before Wi-Fi exists; pass user@fairphone-fp2.local to
-# switch networks later over the current Wi-Fi (the session drops when the
-# network changes - expected).
-#
-# The PSK is derived HERE (PBKDF2-SHA1, 4096 rounds, SSID as salt - the same
-# as wpa_passphrase), so the raw passphrase never leaves the Mac: it goes to
-# python3 on stdin, never argv or env. The SSID is sent as hex, so no byte in
-# it needs escaping anywhere. What reaches ssh's stdin is exactly: the sudo
-# password (consumed by `sudo -S`), then `ssid_hex=` and `psk=` for
-# aports/fp2-server/fp2-wifi.sh. Covered by ci/tests/wifi-set-task.test.sh,
-# which pins the derivation to the IEEE 802.11i reference vector.
-#
-# Prompts don't echo on a TTY; with stdin not a TTY (the test) they're plain
-# line reads.
-run = '''
-set -eu
-ssid="$usage_ssid"
-target="$usage_target"
-[ -n "$ssid" ] || { echo "ERROR: empty SSID" >&2; exit 1; }
-
-ask() {
-  if [ -t 0 ]; then
-    printf '%s: ' "$1" >&2
-    trap 'stty echo' EXIT INT TERM
-    stty -echo
-    IFS= read -r answer || answer=""
-    stty echo
-    trap - EXIT INT TERM
-    printf '\n' >&2
-  else
-    IFS= read -r answer || answer=""
-  fi
-}
-
-ask "Wi-Fi passphrase for $ssid"
-payload="$(printf '%s\n' "$answer" | python3 -c '
-import hashlib, os, sys
-ssid = os.environb[b"usage_ssid"]
-pw = sys.stdin.readline().rstrip("\n")
-if not 1 <= len(ssid) <= 32:
-    sys.exit("ERROR: SSID must be 1..32 bytes, got %d" % len(ssid))
-if not (8 <= len(pw) <= 63 and all(32 <= ord(c) <= 126 for c in pw)):
-    sys.exit("ERROR: WPA passphrase must be 8..63 printable ASCII characters")
-psk = hashlib.pbkdf2_hmac("sha1", pw.encode(), ssid, 4096, 32).hex()
-print("ssid_hex=" + ssid.hex())
-print("psk=" + psk)
-')"
-answer=""
-
-ask "sudo password for $target"
-sudo_pw="$answer"
-answer=""
-[ -n "$sudo_pw" ] || { echo "ERROR: empty sudo password" >&2; exit 1; }
-
-echo "configuring Wi-Fi on $target ..." >&2
-{ printf '%s\n' "$sudo_pw"; printf '%s\n' "$payload"; } | ssh "$target" 'sudo -S -p "" fp2-wifi'
-'''
+# See scripts/wifi-set.sh for how and why.
+run = 'sh scripts/wifi-set.sh "$usage_ssid" "$usage_target"'
 
 [tasks."content:push"]
 description = "Replace the FP2's website with a static-site tarball (e.g. tarballs/bob.metawave.ch-…-1600px.tar.gz) over SSH. Asks for the device user's sudo password once. Usage: mise run content:push <tarball> [target=user@fairphone-fp2.local]"
@@ -80,54 +22,8 @@ usage = '''
 arg "<tarball>" help="gzipped tar of a static site, with index.html at its top level"
 arg "<target>" help="SSH target of the device" default="user@fairphone-fp2.local"
 '''
-# Manual publish path. content-sync is not enabled at boot for now (see
-# aports/fp2-server/fp2-server.post-install), so nothing overwrites what
-# this pushed; if the boot-time pull is re-enabled with a CONTENT_URL set,
-# that fetch would replace it (see docs/ideas/fp2-appliance.md).
-# Mirrors content-sync.sh's own semantics: extract to a staging dir first,
-# and only clear + replace the webroot once extraction succeeded, so a bad
-# upload never leaves the site empty.
-run = '''
-set -eu
-tarball="$usage_tarball"
-target="$usage_target"
-webroot=/var/www/localhost/htdocs
-remote_file=fp2-content-push.tgz
-
-[ -f "$tarball" ] || { echo "ERROR: $tarball not found" >&2; exit 1; }
-# Preflight, before anything touches the device: without a top-level
-# index.html, nginx answers 403 for / - and the live site would already be
-# gone. Covered by ci/tests/content-push-task.test.sh.
-tar -tzf "$tarball" | grep -qxE '(\./)?index\.html' || {
-  echo "ERROR: $tarball has no top-level index.html - not a site tarball, refusing to push" >&2
-  exit 1
-}
-
-echo "uploading $(du -h "$tarball" | cut -f1) to $target ..."
-ssh "$target" "cat > $remote_file" < "$tarball"
-
-# Runs as root on the device, as `sudo sh -c '<script>' sh <file>`: the
-# script must contain no single quotes. The file path is $1, expanded by the
-# remote user's shell ($PWD = their home, where the upload landed).
-install_script="set -e
-staging=\$(mktemp -d)
-trap \"rm -rf \$staging\" EXIT
-tar -xzf \"\$1\" -C \$staging
-find $webroot -mindepth 1 -delete
-cp -a \$staging/. $webroot/"
-# -t: sudo needs a terminal to ask for the password.
-ssh -t "$target" "sudo sh -c '$install_script' sh \"\$PWD/$remote_file\"; rc=\$?; rm -f $remote_file; exit \$rc"
-
-# Verify the value, not the exit code: the site must actually answer 200.
-host="${target#*@}"
-code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://$host/" || true)"
-if [ "$code" = 200 ]; then
-  echo "published: http://$host/ answers 200"
-else
-  echo "ERROR: http://$host/ answered '$code' after the push, expected 200" >&2
-  exit 1
-fi
-'''
+# See scripts/content-push.sh for how and why.
+run = 'sh scripts/content-push.sh "$usage_tarball" "$usage_target"'
 
 [tasks."test"]
 description = "Run the ci/ test suite (no chroot, no pmbootstrap, no network - see ci/tests/)"

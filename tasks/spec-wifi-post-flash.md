@@ -147,7 +147,8 @@ Set Wi-Fi:                mise run wifi:set <ssid> [user@172.16.42.1]
 aports/fp2-server/   package sources (fp2-wifi.sh new, template removed)
 ci/                  build + verify scripts
 ci/tests/            bash tests, run by ci/tests/run.sh (fp2-wifi.test.sh, wifi-set-task.test.sh new)
-mise.toml            Mac-side tasks (wifi:set new, wifi:psk removed)
+mise.toml            Mac-side task definitions (wifi:set new, wifi:psk removed)
+scripts/             bodies of the longer mise tasks (wifi-set.sh, content-push.sh)
 docs/ideas/          design rationale (fp2-appliance.md updated)
 ```
 
