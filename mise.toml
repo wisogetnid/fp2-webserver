@@ -80,9 +80,10 @@ usage = '''
 arg "<tarball>" help="gzipped tar of a static site, with index.html at its top level"
 arg "<target>" help="SSH target of the device" default="user@fairphone-fp2.local"
 '''
-# Manual publish path, for until CONTENT_URL is wired in: once it is,
-# content-sync's boot-time fetch replaces whatever this pushed (see
-# docs/ideas/fp2-appliance.md - the pull model is the durable one).
+# Manual publish path. content-sync is not enabled at boot for now (see
+# aports/fp2-server/fp2-server.post-install), so nothing overwrites what
+# this pushed; if the boot-time pull is re-enabled with a CONTENT_URL set,
+# that fetch would replace it (see docs/ideas/fp2-appliance.md).
 # Mirrors content-sync.sh's own semantics: extract to a staging dir first,
 # and only clear + replace the webroot once extraction succeeded, so a bad
 # upload never leaves the site empty.
