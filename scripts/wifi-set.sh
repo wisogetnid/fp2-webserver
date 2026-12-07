@@ -59,5 +59,19 @@ sudo_pw="$answer"
 answer=""
 [ -n "$sudo_pw" ] || { echo "ERROR: empty sudo password" >&2; exit 1; }
 
+# Host key: the image bakes no SSH host keys, so every flash generates new
+# ones and the old known_hosts entry makes ssh refuse outright ("REMOTE HOST
+# IDENTIFICATION HAS CHANGED"). For the USB address only, drop the stale
+# entry and accept whatever key the phone presents on first use - trusting
+# the cable (a direct point-to-point link) instead of a fingerprint check.
+# Any other target keeps ssh's normal strict checking.
+set --
+case "${target#*@}" in
+172.16.42.1)
+	ssh-keygen -R 172.16.42.1 >/dev/null 2>&1 || true
+	set -- -o StrictHostKeyChecking=accept-new
+	;;
+esac
+
 echo "configuring Wi-Fi on $target ..." >&2
-{ printf '%s\n' "$sudo_pw"; printf '%s\n' "$payload"; } | ssh "$target" 'sudo -S -p "" fp2-wifi'
+{ printf '%s\n' "$sudo_pw"; printf '%s\n' "$payload"; } | ssh "$@" "$target" 'sudo -S -p "" fp2-wifi'

@@ -99,6 +99,14 @@ vector moves into the new test.
 - [x] `grep -rn 'wifi:psk' mise.toml ci/tests` finds nothing (`ci/build-image.sh`'s
       preflight still mentions it - removed with that block in Task 4)
 
+**Added after Task 1 (Tobias, 2026-12-07):** the phone gets new SSH host keys
+on every flash, so ssh to the USB address fails with "REMOTE HOST
+IDENTIFICATION HAS CHANGED". Decision: for `172.16.42.1` only, `wifi:set`
+runs `ssh-keygen -R 172.16.42.1` and connects with
+`StrictHostKeyChecking=accept-new` — trusting the USB cable, no fingerprint
+check (the phone's screen is too small to read one). Other targets keep
+strict checking. Covered by `ci/tests/wifi-set-task.test.sh`.
+
 **Dependencies:** Task 2 (stdin contract), Task 1 (sudo `-S` confirmed — else ask first)
 **Files likely touched:** `mise.toml`, `ci/tests/wifi-set-task.test.sh`, `ci/tests/wifi-psk-task.test.sh` (deleted)
 **Estimated scope:** S
