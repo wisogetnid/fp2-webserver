@@ -10,7 +10,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 . lib/assert.sh
 repo_root="$(cd ../.. && pwd)"
 
-# Explicit template: see wifi-escape.test.sh for why plain `mktemp` breaks.
+# Explicit template: macOS mktemp without one ignores $TMPDIR and uses
+# /var/folders/.../T/, which the Claude Code sandbox cannot write to.
 work="$(mktemp -d "${TMPDIR:-/tmp}/content-push.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 

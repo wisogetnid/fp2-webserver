@@ -9,7 +9,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 . lib/assert.sh
 
 content_sync="$(cd ../.. && pwd)/aports/fp2-server/content-sync.sh"
-# Explicit template: see wifi-escape.test.sh for why plain `mktemp` breaks.
+# Explicit template: macOS mktemp without one ignores $TMPDIR and uses
+# /var/folders/.../T/, which the Claude Code sandbox cannot write to.
 work="$(mktemp -d "${TMPDIR:-/tmp}/content-sync.XXXXXX")"
 port=18532
 

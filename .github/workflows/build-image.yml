@@ -51,21 +51,9 @@ jobs:
         env:
           FP2_SSH_PUBKEY: ${{ secrets.SSH_PUBLIC_KEY }}
           FP2_USER_PASSWORD: ${{ secrets.DEVICE_USER_PASSWORD }}
-          # Both secrets, deliberately - `mise run wifi:psk <passphrase>
-          # <ssid>` prints both fields together for exactly this reason: the
-          # SSID is PBKDF2's salt in deriving the PSK, not just a label, so
-          # setting them from two unrelated places is what would let them
-          # silently drift out of sync (a device that builds cleanly and
-          # never joins Wi-Fi, with no error anywhere - see
-          # ci/build-image.sh's "Wi-Fi PSK" preflight block for the guard
-          # against a half-set pair). WIFI_PSK holds the derived 256-bit hex
-          # key, never the raw passphrase.
-          #
-          # Both optional for now: a build with neither set still succeeds
-          # (fp2-server ships wpa_supplicant.conf with literal placeholders),
-          # it just produces a device that won't join Wi-Fi.
-          FP2_WIFI_PSK: ${{ secrets.WIFI_PSK }}
-          FP2_WIFI_SSID: ${{ secrets.WIFI_SSID }}
+          # No Wi-Fi secrets: the image carries no Wi-Fi credential at all;
+          # the device gets one after flashing via `mise run wifi:set` (see
+          # tasks/spec-wifi-post-flash.md).
         run: bash ci/build-image.sh "$GITHUB_WORKSPACE/export"
 
       - name: Upload image artifact
@@ -91,6 +79,7 @@ jobs:
           retention-days: 1
           # The image is built to carry no recoverable secret (root locked, a
           # high-entropy user password, no baked SSH host keys - see
-          # tasks/plan.md, Architecture Decision 2). Artifacts still inherit
-          # repository visibility, and iteration 2 puts the Wi-Fi PSK in the
-          # image, so this staying private is defence in depth, not redundant.
+          # tasks/archive/02-base-image-pipeline-plan.md, Architecture
+          # Decision 2), and no Wi-Fi credential (ci/verify-image.sh asserts
+          # it). Artifacts still inherit repository visibility; keeping this
+          # private is defence in depth for the user password hash.

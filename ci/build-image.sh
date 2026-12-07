@@ -88,51 +88,6 @@ printf '%s\n' "$FP2_SSH_PUBKEY" > "$key_staging"
 echo "SSH public key to be baked in:"
 ssh-keygen -l -f "$key_staging"
 
-# ---------------------------------------------------------------------------
-# Wi-Fi PSK - staged and validated here; baked into the installed image's
-# /etc/wpa_supplicant/wpa_supplicant.conf later, in the "wifi" group below
-# (after install, before export - see that group's own comments for why).
-# aports/fp2-server owns the wpa_supplicant depends and the config file
-# target (see tasks/plan.md's resolved "nftables and network manager" open
-# question).
-#
-# FP2_WIFI_PSK is expected to already be the wpa_passphrase-derived 256-bit
-# key (`mise run wifi:psk <passphrase> <ssid>`), not the raw passphrase - so
-# it can be baked in directly with no derivation step, and no
-# wpa_passphrase/wpasupplicant install, needed in this CI pipeline.
-#
-# Still optional, unlike the SSH key/password above: fp2-server ships with
-# the config file's SSID/PSK as literal placeholders (see
-# aports/fp2-server/wpa_supplicant.conf.template), so a build with neither
-# secret set still succeeds - it just produces a device that won't join
-# Wi-Fi, which is a legitimate thing to want for local iteration. A half-set
-# pair is still refused outright - that is far more likely to be a mistake
-# than a deliberate choice.
-# ---------------------------------------------------------------------------
-if [ -n "${FP2_WIFI_PSK:-}" ] || [ -n "${FP2_WIFI_SSID:-}" ]; then
-    if [ -z "${FP2_WIFI_PSK:-}" ] || [ -z "${FP2_WIFI_SSID:-}" ]; then
-        echo "ERROR: FP2_WIFI_PSK and FP2_WIFI_SSID must both be set, or both left unset." >&2
-        exit 1
-    fi
-    if ! [[ "$FP2_WIFI_PSK" =~ ^[0-9a-fA-F]{64}$ ]]; then
-        echo "ERROR: FP2_WIFI_PSK must be the 64-hex-char derived key, not a raw passphrase." >&2
-        echo "  Derive it with: mise run wifi:psk <passphrase> <ssid>" >&2
-        exit 1
-    fi
-
-    wifi_psk_staging="$(mktemp -d)/fp2_wifi.psk"
-    umask 077
-    printf '%s\n' "$FP2_WIFI_PSK" > "$wifi_psk_staging"
-    # FP2_WIFI_SSID is a GitHub Actions secret too now, so this gets
-    # auto-masked as *** in the Actions log the same way the password would -
-    # not printed here as a workaround for that, it just happens to fall out
-    # of it.
-    echo "Wi-Fi PSK validated and staged for ssid=$FP2_WIFI_SSID"
-    echo "  (baked into wpa_supplicant.conf later, in the \"wifi\" group)"
-else
-    echo "FP2_WIFI_PSK/FP2_WIFI_SSID not set - wpa_supplicant.conf will keep its placeholder values (Wi-Fi will not connect)"
-fi
-
 endgroup
 
 group "setup"
@@ -238,51 +193,11 @@ if grep -q "Public SSH keys not found" "$install_log"; then
 fi
 endgroup
 
-group "wifi"
-# Must run after install (the file only exists once fp2-server is installed)
-# and before export (export just copies/symlinks whatever is here already -
-# see ci/verify-image.sh's own note on pmbootstrap export writing symlinks).
-if [ -n "${FP2_WIFI_PSK:-}" ]; then
-    # Escaped here, at the host/bash level, not inside the chroot's busybox
-    # sed - much easier to get right here (arbitrary SSID text can contain
-    # sed's own metacharacters), and it means the substitution command sent
-    # into the chroot never needs a second layer of shell quoting. See
-    # ci/lib/wifi-escape.sh's own header for why it's three substitutions,
-    # not one, and ci/tests/wifi-escape.test.sh for the regression test that
-    # caught the bug in the first (wrong) version of this.
-    source ci/lib/wifi-escape.sh
-    ssid_escaped="$(escape_for_sed_replacement "$FP2_WIFI_SSID")"
-    psk_escaped="$(escape_for_sed_replacement "$(cat "$wifi_psk_staging")")"
-
-    # --image mounts pmbootstrap's own not-yet-exported rootfs image
-    # (home/pmos/rootfs/$device.img inside the native chroot - confirmed via
-    # pmbootstrap's own pmb/commands/__init__.py:_parse_suffix()) and runs the
-    # given command inside it. This is the same mechanism copy_ssh_keys()
-    # itself uses internally during `pmbootstrap install` - see
-    # ci/verify-image.sh's comment on --image vs --rootfs for why --rootfs
-    # would be the wrong flag here too.
-    #
-    # The PSK appears in this process's argv - the same accepted tradeoff as
-    # `pmbootstrap install --password` above, not a new one.
-    pmbootstrap chroot --image --output stdout -- \
-        sed -i \
-        -e "s/FP2_WIFI_SSID_PLACEHOLDER/${ssid_escaped}/" \
-        -e "s/FP2_WIFI_PSK_PLACEHOLDER/${psk_escaped}/" \
-        /etc/wpa_supplicant/wpa_supplicant.conf \
-        || { dump_pmbootstrap_log; exit 1; }
-
-    # Verify values, not exit codes (this pipeline's own rule throughout):
-    # `sed -i` exits 0 whether or not a pattern actually matched, so confirm
-    # the placeholders are actually gone rather than trusting that.
-    if pmbootstrap chroot --image --output stdout -- \
-        grep -q PLACEHOLDER /etc/wpa_supplicant/wpa_supplicant.conf; then
-        echo "ERROR: wpa_supplicant.conf still contains a PLACEHOLDER after substitution." >&2
-        exit 1
-    fi
-    echo "Wi-Fi SSID/PSK baked into the installed image's wpa_supplicant.conf"
-else
-    echo "FP2_WIFI_PSK not set - wpa_supplicant.conf keeps its placeholder values (Wi-Fi will not connect)"
-fi
+group "image cleanup"
+# Wi-Fi is no longer configured at build time at all: the image carries no
+# Wi-Fi credential and the device gets one after flashing via
+# `mise run wifi:set` (tasks/spec-wifi-post-flash.md). What stays here is the
+# post-install cleanup that has to happen inside the image before export.
 
 # Drop pmbootstrap's local package repo from the image's apk repositories.
 # Real hardware showed `/mnt/pmbootstrap/packages/v26.06` as the first line
@@ -290,9 +205,10 @@ fi
 # inside the build chroot, so every on-device `apk update` errors on it.
 # `pmbootstrap chroot --image` rewrites that file on entry (tasks/plan.md
 # Decision 7), so this MUST stay the last --image invocation: a later one
-# would put the line straight back. Unconditional, not wifi-only - it's
-# unknown whether install itself or only the wifi step's --image calls
-# leave the line, and ci/verify-image.sh asserts the final result either way.
+# would put the line straight back. It used to sit after the (since removed)
+# Wi-Fi substitution's --image calls; it's still unknown whether install
+# itself leaves the line, so it stays unconditional, and ci/verify-image.sh
+# asserts the final result either way.
 pmbootstrap chroot --image --output stdout -- \
     sed -i '\|^/mnt/pmbootstrap/|d' /etc/apk/repositories \
     || { dump_pmbootstrap_log; exit 1; }
@@ -305,8 +221,7 @@ pmbootstrap chroot --image --output stdout -- \
 # a few steps later - hit exactly this for real (run 98201285506: "cannot
 # mount /dev/loop1 read-only"). `shutdown` unmounts every chroot and detaches
 # every loop-mounted image (pmb.install.losetup.detach_all()) - no
-# confirmation prompt, nothing destructive, safe to run unconditionally here
-# even when the `if` above didn't touch any chroot at all.
+# confirmation prompt, nothing destructive, safe to run unconditionally here.
 pmbootstrap shutdown
 endgroup
 
