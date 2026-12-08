@@ -192,11 +192,45 @@ wpa_supplicant), with `FP2_WIFI_CONF`-style override for testing. In
 criteria 1–4. Tobias runs it; results recorded here.
 
 **Acceptance criteria:**
-- [ ] (SC1) Fresh flash reaches the login prompt with no Wi-Fi delay beyond the spike's baseline
-- [ ] (SC2) `mise run wifi:set <ssid>` over USB → wlan0 has an IPv4 address,
+- [x] (SC1) Fresh flash reaches the login prompt with no Wi-Fi delay beyond the spike's baseline
+- [x] (SC2) `mise run wifi:set <ssid>` over USB → wlan0 has an IPv4 address,
       `ping fairphone-fp2.local` works, no reboot
-- [ ] (SC3) After `reboot`, Wi-Fi comes back on its own
+- [x] (SC3) After `reboot`, Wi-Fi comes back on its own
 - [ ] (SC4) `wifi:set` with a second network replaces the first; the config has exactly one `network=` block
+
+**Results (2026-12-08, image from `b897c0e`, flashed with fastboot 35.0.2):**
+- SC1: **PASS** — booted to the login prompt normally; over USB,
+  `/usr/bin/fp2-wifi` present (755) and `/etc/wpa_supplicant/` holds no
+  `wpa_supplicant.conf` (only the package's `wpa_cli.sh`).
+- SC2: **PASS** — `wifi:set` over USB accepted the new host key
+  automatically, `sudo -S` + stdin worked, config replaced, udhcpc got a
+  lease and fp2-wifi reported `wlan0 is up: <ip>/24`. No reboot.
+  (A first run with a bogus SSID correctly ended without a lease.)
+- Found: a bare `ssh` after the flash still hits "REMOTE HOST IDENTIFICATION
+  HAS CHANGED" for both `172.16.42.1` and `fairphone-fp2.local` (only
+  `wifi:set` clears the USB one). Follow-up: also clear the `.local` entry.
+- SC2 (cont.): `ping`/`ssh fairphone-fp2.local` work over Wi-Fi via mDNS; the
+  `.local` host key matches the one accepted over USB (same fingerprint).
+- SC3: **PASS** — after `reboot`, wpa_supplicant (started by the pre-up
+  hook from fp2-wifi's config) associated and udhcpc got the same lease back
+  with no action. But slowly: no IPv4 at uptime 57s (mDNS/SSH still worked
+  over IPv6 SLAAC), IPv4 present at 100s. Likely cause: udhcpc's first 3
+  discovers go out before association completes, then `-b` backgrounds it
+  and the retry comes ~20s later. Possible follow-up (not required by the
+  spec): have pre-up wait briefly for association, or tune udhcpc retries.
+- SC4: **FAIL → fixed in code, re-test pending.** Re-running `wifi:set` while
+  Wi-Fi was already up wrote the new config but never applied it. Evidence
+  (over USB): the file held the new SSID; the running wpa_supplicant (same
+  PID across runs) still had an older, mistyped SSID and sat in `SCANNING`;
+  `/run/wpa_supplicant.wlan0.pid` was gone; `ifdown wlan0` returned 0 and
+  the process survived. Cause: a second wpa_supplicant that failed to start
+  (control socket taken) deletes the pidfile on exit; post-down only killed
+  via the pidfile, so from then on nothing stopped the old instance.
+  Fix (`wlan0-hooks.sh`, pkgrel 12): stop via `wpa_cli terminate`, then
+  `pkill -f` by command line - never pidfile-only - in post-down AND before
+  every pre-up start. Regression test in `ci/tests/wlan0-hooks.test.sh`
+  (fails on the old post-down). Also: fp2-wifi's "no IPv4" error now prints
+  wpa_state with a hint (not found → SSID typo; handshake → passphrase).
 
 **Verification:**
 - [ ] Each criterion's observed result written under this task

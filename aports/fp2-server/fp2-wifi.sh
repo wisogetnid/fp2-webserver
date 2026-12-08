@@ -111,5 +111,19 @@ while [ "$i" -lt 20 ]; do
 	i=$((i + 1))
 done
 echo "fp2-wifi: ERROR: config written, but wlan0 has no IPv4 address after 20s" >&2
-echo "  (wrong passphrase/SSID, or out of range? check: iw dev wlan0 link)" >&2
+# Say WHY where wpa_supplicant knows (found on hardware: an SSID typo and a
+# wrong passphrase both looked identical from here without this).
+state="$(wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p')"
+case "$state" in
+SCANNING | INACTIVE)
+	echo "  wpa_state=$state: network not found - SSID typo, or out of range?" >&2 ;;
+ASSOCIATING | ASSOCIATED | 4WAY_HANDSHAKE | GROUP_HANDSHAKE | DISCONNECTED)
+	echo "  wpa_state=$state: network found but not joined - wrong passphrase?" >&2 ;;
+COMPLETED)
+	echo "  wpa_state=COMPLETED: joined, but no DHCP lease yet - router/DHCP problem?" >&2 ;;
+'')
+	echo "  wpa_supplicant not answering - is it running? (ps | grep wpa_supplicant)" >&2 ;;
+*)
+	echo "  wpa_state=$state" >&2 ;;
+esac
 exit 3

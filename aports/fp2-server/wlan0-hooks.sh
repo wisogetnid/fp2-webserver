@@ -47,14 +47,46 @@
 CONF="${FP2_WIFI_CONF:-/etc/wpa_supplicant/wpa_supplicant.conf}"
 PIDFILE="${FP2_WPA_PIDFILE:-/run/wpa_supplicant.wlan0.pid}"
 WPA_SUPPLICANT="${FP2_WPA_SUPPLICANT:-/sbin/wpa_supplicant}"
+WPA_CLI="${FP2_WPA_CLI:-wpa_cli}"
+PGREP="${FP2_PGREP:-pgrep}"
+PKILL="${FP2_PKILL:-pkill}"
 OUT="${FP2_NETDIAG_OUT:-/dev/tty1}"
+# Matches this hook's own wpa_supplicant invocation below, by command line.
+WPA_PATTERN="wpa_supplicant .*-iwlan0"
 
 log() {
 	echo "netdiag: wlan0 $1 $(date -u +%H:%M:%S)" >>"$OUT"
 }
 
+# Stop wlan0's wpa_supplicant WITHOUT trusting the pidfile. Real hardware
+# (tasks/todo.md Task 6): a second instance that failed to start (control
+# socket already taken) deleted the pidfile on exit, leaving the first one
+# running on an OLD config. A pidfile-only kill then did nothing, `ifdown`
+# still returned 0, and every config fp2-wifi wrote afterwards was silently
+# ignored. So: ask it to exit via its control socket (clean - also removes
+# the socket), give it a few seconds, then kill whatever still matches by
+# command line. Each step is a no-op when nothing is running.
+stop_wpa() {
+	timeout -s KILL 5 "$WPA_CLI" -i wlan0 terminate >/dev/null 2>&1
+	i=0
+	while [ "$i" -lt 3 ] && "$PGREP" -f "$WPA_PATTERN" >/dev/null 2>&1; do
+		sleep 1
+		i=$((i + 1))
+	done
+	if [ -f "$PIDFILE" ]; then
+		pid=$(cat "$PIDFILE" 2>/dev/null)
+		[ -n "$pid" ] && kill -9 "$pid" 2>/dev/null
+		rm -f "$PIDFILE"
+	fi
+	"$PKILL" -9 -f "$WPA_PATTERN" >/dev/null 2>&1
+	return 0
+}
+
 case "$1" in
 pre-up)
+	# Before anything else: no leftover instance may survive into this
+	# bring-up (it would keep the old config and block the new start).
+	stop_wpa
 	if ! grep -q '^[[:space:]]*network=' "$CONF" 2>/dev/null; then
 		log "pre-up: no Wi-Fi configured (run fp2-wifi), skipping wpa_supplicant"
 		exit 0
@@ -85,11 +117,8 @@ pre-up)
 	log "pre-up: done"
 	;;
 post-down)
-	if [ -f "$PIDFILE" ]; then
-		pid=$(cat "$PIDFILE" 2>/dev/null)
-		[ -n "$pid" ] && kill -9 "$pid" 2>/dev/null
-		rm -f "$PIDFILE"
-	fi
+	stop_wpa
+	log "post-down: wpa_supplicant stopped"
 	;;
 esac
 
