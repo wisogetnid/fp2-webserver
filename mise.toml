@@ -39,6 +39,15 @@ arg "<target>" help="SSH target of the device" default="user@fairphone-fp2.local
 # See scripts/content-push.sh for how and why.
 run = 'sh scripts/content-push.sh "$usage_tarball" "$usage_target"'
 
+[tasks."content:pull"]
+description = "Make the FP2 fetch its site tarball itself (fp2-sync) - from CONTENT_URL on the device, or from the given URL for this run only. ETag-conditional. Asks for the device user's sudo password once. Usage: mise run content:pull [url] [--target user@fairphone-fp2.local]"
+usage = '''
+arg "[url]" help="tarball URL; omit to use CONTENT_URL from the device's /etc/conf.d/content-sync"
+flag "--target <target>" help="SSH target of the device" default="user@fairphone-fp2.local"
+'''
+# See scripts/content-pull.sh for how and why.
+run = 'sh scripts/content-pull.sh "${usage_url:-}" "$usage_target"'
+
 [tasks."test"]
 description = "Run the ci/ test suite (no chroot, no pmbootstrap, no network - see ci/tests/)"
 run = "bash ci/tests/run.sh"

@@ -109,4 +109,42 @@ CONTENT_SYNC_CONFD="$redirect_confd" sh "$content_sync" || true
 assert_eq "$(cat "$webroot/site/index.html")" "<h1>v3</h1>" "redirect followed: webroot updated to v3"
 assert_eq "$(cat "$etag_file")" '"v3etag"' "ETag comes from the final response, not the redirect's decoy"
 
+echo "=== scenario 6: URL argument overrides CONTENT_URL (mise run content:pull <url>) ==="
+mkdir -p "$work/src_v4/site"
+echo "<h1>v4</h1>" >"$work/src_v4/site/index.html"
+tar -C "$work/src_v4" -czf "$work/v4.tar.gz" site
+other_url="http://127.0.0.1:$port/other.tar.gz"
+printf '200\n"v4etag"\n%s\n' "$work/v4.tar.gz" >"$control_file"
+# The mock serves any path, so the webroot alone can't prove which URL was
+# fetched - the script's own log line names it.
+out="$(CONTENT_SYNC_CONFD="$confd" sh "$content_sync" "$other_url")"
+echo "$out"
+assert_eq "$(echo "$out" | grep -c "from $other_url")" "1" "fetched the argument URL, not CONTENT_URL"
+assert_eq "$(cat "$webroot/site/index.html")" "<h1>v4</h1>" "webroot updated from the URL argument"
+assert_eq "$(cat "$seen_header_file")" "" "no If-None-Match sent: the stored ETag belongs to another URL"
+assert_eq "$(cat "$etag_file")" '"v4etag"' "ETag file records the argument URL's ETag"
+
+echo "=== scenario 7: same URL argument again - conditional (304) ==="
+printf '304\n\n\n' >"$control_file"
+CONTENT_SYNC_CONFD="$confd" sh "$content_sync" "$other_url"
+assert_eq "$(cat "$seen_header_file")" '"v4etag"' "If-None-Match sent: same URL as the stored ETag"
+assert_eq "$(cat "$webroot/site/index.html")" "<h1>v4</h1>" "304 leaves webroot untouched"
+
+echo "=== scenario 8: back to CONTENT_URL - the other URL's ETag isn't reused ==="
+printf '200\n"v2etag-again"\n%s\n' "$work/v2.tar.gz" >"$control_file"
+run_sync
+assert_eq "$(cat "$seen_header_file")" "" "no If-None-Match sent after switching URLs"
+assert_eq "$(cat "$webroot/site/index.html")" "<h1>v2</h1>" "webroot updated from CONTENT_URL"
+
+echo "=== scenario 9: response without ETag - no stale ETag left behind ==="
+printf '200\n\n%s\n' "$work/v4.tar.gz" >"$control_file"
+run_sync
+assert_eq "$([ -e "$etag_file" ] && echo present || echo gone)" "gone" "ETag file removed when the new content has none"
+
+echo "=== scenario 10: no CONTENT_URL and no argument - fails before fetching ==="
+empty_confd="$work/confd_empty"
+sed 's|^CONTENT_URL=.*|CONTENT_URL=""|' "$confd" >"$empty_confd"
+assert_status 1 "empty CONTENT_URL without an argument exits non-zero" \
+	env CONTENT_SYNC_CONFD="$empty_confd" sh "$content_sync"
+
 assert_report

@@ -2,6 +2,14 @@
 
 Declarative postmarketOS appliance build setup and tooling for Fairphone 2.
 
+## Project Overview
+
+The appliance direction and its rationale live in
+[`docs/ideas/fp2-appliance.md`](./docs/ideas/fp2-appliance.md) — a CI-baked,
+immutable `fairphone-fp2` image with LAN-only SSH access, no secret ever
+committed to the repo, and content that arrives on its own rather than being
+baked into the image.
+
 ## Prerequisites
 
 - [mise-en-place](https://mise.jdx.dev/) (runtime and tool manager)
@@ -23,25 +31,19 @@ echo 'eval "$(mise activate zsh)"' >> ~/.zshrc
 
 ## Setup & Tooling
 
-1. **Install Node.js and npm via mise**:
+1. **Install the pinned tools** (Node.js, npm, `fastboot`) via mise:
 
    ```bash
    mise install
    ```
 
-2. **Download Agent Skills**:
-
-   Use the configured mise task to add skills from `addyosmani/agent-skills`:
+2. **Download Agent Skills** from `addyosmani/agent-skills`:
 
    ```bash
    mise run skills:add
    ```
 
-   Alternatively, execute directly with `mise exec`:
-
-   ```bash
-   mise exec -- npx skills add addyosmani/agent-skills
-   ```
+   or directly: `mise exec -- npx skills add addyosmani/agent-skills`.
 
 ## Flashing a Device
 
@@ -51,14 +53,9 @@ finishes, download its `fairphone-fp2-image` artifact and unzip it into
 `export/` at the repo root (the default directory the flash tasks below look
 in).
 
-Flashing needs `fastboot`, not `pmbootstrap`. mise installs a pinned
-version (platform-tools 35.0.2, see `mise.toml`) and the flash tasks use it:
-
-```bash
-mise install
-```
-
-Don't flash with a newer Homebrew `fastboot`: 37.0.3 stalls forever on
+Flashing needs `fastboot`, not `pmbootstrap`. The flash tasks use the pinned
+version mise installs (platform-tools 35.0.2, see `mise.toml`). Don't flash
+with a newer Homebrew `fastboot`: 37.0.3 stalls forever on
 "Fetching super (offset=0, size=100000)" because lk2nd doesn't support the
 `fetch` command it sends first.
 
@@ -81,18 +78,29 @@ why these are plain `fastboot flash` commands rather than
 `pmbootstrap flasher` invocations, and why `boot.img` must never be flashed
 separately.
 
+### Setting up Wi-Fi
+
+The image carries no Wi-Fi config, so after every `flash:rootfs` (which
+overwrites `userdata`) set the network again over USB networking — keep the
+phone plugged in, give it a minute to boot, then:
+
+```bash
+mise run wifi:set <ssid>
+```
+
+It asks for the Wi-Fi passphrase (turned into a PSK on the Mac; the
+passphrase itself never reaches the phone) and the device user's sudo
+password (the `DEVICE_USER_PASSWORD` secret). To switch networks later over
+the current Wi-Fi, pass `user@fairphone-fp2.local` as the second argument.
+See `scripts/wifi-set.sh` for details.
+
 ### Validating a flash
 
-`flash:rootfs` reboots the phone on its own — give it a minute or so for
-first boot (kernel → initramfs → OpenRC → Wi-Fi association → DHCP) before
-expecting to reach it.
-
 1. **Check it's on the network**: `ping fairphone-fp2.local`. The device
-   announces itself over mDNS/Avahi once booted and connected to Wi-Fi — if
-   this never resolves, check your router's DHCP client list for an unknown
-   device (tells you whether it booted at all, even if Avahi/Wi-Fi didn't
-   come up), or use a serial console on `ttyMSM0` (115200 baud) for the most
-   direct view of what happened during boot.
+   announces itself over mDNS/Avahi once connected to Wi-Fi — if this never
+   resolves, check your router's DHCP client list for an unknown device, or
+   use a serial console on `ttyMSM0` (115200 baud) for the most direct view
+   of what happened during boot.
 2. **SSH in**, using the private key paired with the `SSH_PUBLIC_KEY` secret
    baked into the image — there's no password login:
    ```bash
@@ -102,11 +110,10 @@ expecting to reach it.
    ```bash
    rc-status
    ```
-   `sshd`, `nginx`, `wpa_supplicant`, `avahi`, `chrony`, and `dcron` should
-   all show as started. `content-sync` isn't listed: it's not enabled at
-   boot for now — see "Updating Content" below.
-4. **Confirm Wi-Fi actually associated** (the one thing nothing before a
-   real boot could verify):
+   `networking`, `sshd`, `nginx`, `avahi-daemon`, `chronyd`, and `dcron`
+   should all show as started. `content-sync` isn't listed: it's not enabled
+   at boot for now — see "Updating Content" below.
+4. **Confirm Wi-Fi actually associated**:
    ```bash
    iw dev wlan0 link
    ip addr show wlan0
@@ -118,25 +125,36 @@ expecting to reach it.
 
 ## Updating Content
 
-The appliance pulls site content from a tarball URL you control, fetched
-conditionally via ETag so an unchanged tarball costs no writes — see
-`aports/fp2-server/content-sync.sh`. The same script is installed as both
-the `content-sync` OpenRC service and `fp2-sync`, the on-demand publish
-command run over SSH, so behaviour never drifts between the two.
+Push a static-site tarball (gzipped, with `index.html` at its top level)
+from your Mac:
 
-**Manual only for now:** `content-sync` is shipped but not enabled at boot,
-so nothing fetches content on its own. Publish with
-`mise run content:push <tarball>`, or run `sudo fp2-sync` (or
-`sudo rc-service content-sync start`, which first waits for clock sync) on
-the device. To bring back the boot-time pull, re-add
-`rc-update -q add content-sync default` to
-`aports/fp2-server/fp2-server.post-install` and drop the matching check in
-`ci/verify-image.sh`.
+```bash
+mise run content:push path/to/site.tar.gz
+```
 
-**Not yet wired through the build pipeline or GitHub secrets** (unlike the
-Wi-Fi SSID/PSK): `CONTENT_URL` ships empty in
-`aports/fp2-server/content-sync.confd`, so it's currently a one-time manual
-step per device:
+It uploads over SSH to `user@fairphone-fp2.local` (pass another target as a
+second argument, e.g. `user@172.16.42.1` over USB) and asks once for the
+device user's sudo password. The tarball is checked for `index.html` before
+anything is sent and unpacked into a staging dir first, so a bad upload
+never leaves the site empty — see `scripts/content-push.sh`.
+
+### Alternative: pull from a URL
+
+The device can also fetch the tarball itself from a URL you control,
+conditionally via ETag so an unchanged tarball isn't downloaded again — see
+`aports/fp2-server/content-sync.sh`:
+
+```bash
+mise run content:pull https://example.com/site.tar.gz   # this URL, once
+mise run content:pull                                   # the device's CONTENT_URL
+```
+
+Both run `fp2-sync` on the device over SSH (`--target` picks another SSH
+target) and ask once for the sudo password. `content_etag` in `status.json`
+reflects the last successfully synced version.
+
+The no-argument form needs `CONTENT_URL`, which ships empty in
+`aports/fp2-server/content-sync.confd`, so set it by hand after each flash:
 
 ```bash
 ssh user@fairphone-fp2.local
@@ -144,31 +162,9 @@ sudo vi /etc/conf.d/content-sync
 # set: CONTENT_URL="https://raw.githubusercontent.com/<you>/<content-repo>/<branch>/site.tar.gz"
 ```
 
-To publish an update after that:
-
-1. Push the new tarball to wherever `CONTENT_URL` points (e.g. `git push` to
-   the content repo, if serving it via a raw GitHub URL).
-2. Pull it onto the device immediately:
-   ```bash
-   ssh user@fairphone-fp2.local fp2-sync
-   ```
-
-Check what's live via `curl http://fairphone-fp2.local/status.json` —
-`content_etag` reflects the last successfully synced version.
-
-## Project Overview & Deployment
-
-The appliance direction and its rationale live in
-[`docs/ideas/fp2-appliance.md`](./docs/ideas/fp2-appliance.md) — a CI-baked,
-immutable `fairphone-fp2` image with LAN-only SSH access, no secret ever
-committed to the repo, and content that arrives on its own rather than being
-baked into the image.
-
-That direction rested on one bet: whether `pmbootstrap` could be driven fully
-non-interactively in GitHub Actions at all. That bet paid off — see
-[`docs/experiments/01-pmbootstrap-in-ci.md`](./docs/experiments/01-pmbootstrap-in-ci.md)
-for the writeup — and the real pipeline now lives in
-[`ci/build-image.sh`](./ci/build-image.sh) and
-[`.github/workflows/build-image.yml`](./.github/workflows/build-image.yml).
-Current progress and the task-by-task plan are tracked in
-[`tasks/plan.md`](./tasks/plan.md) and [`tasks/todo.md`](./tasks/todo.md).
+`content-sync` is shipped but not enabled at boot, so nothing fetches on its
+own. To bring back the boot-time pull, re-add
+`rc-update -q add content-sync default` to
+`aports/fp2-server/fp2-server.post-install` and drop the matching check in
+`ci/verify-image.sh`. With `CONTENT_URL` set, that boot-time pull would
+replace whatever `content:push` put there.

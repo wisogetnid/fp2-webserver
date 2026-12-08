@@ -10,6 +10,9 @@
 # fp2-server.post-install) - both entry points are manual for now.
 #
 # No polling timer calls this: the device performs no writes in steady state.
+#
+# Usage: content-sync.sh [url] - an optional URL overrides CONTENT_URL for
+# this one run (`mise run content:pull <url>` from the Mac).
 set -eu
 
 # CONTENT_SYNC_CONFD lets ci/tests/content-sync.test.sh point this at a
@@ -19,9 +22,16 @@ set -eu
 # shellcheck source=content-sync.confd
 . "${CONTENT_SYNC_CONFD:-/etc/conf.d/content-sync}"
 
-: "${CONTENT_URL:?CONTENT_URL must be set in /etc/conf.d/content-sync}"
+if [ $# -gt 0 ]; then
+	CONTENT_URL="$1"
+fi
+: "${CONTENT_URL:?CONTENT_URL must be set in /etc/conf.d/content-sync, or passed as an argument}"
 WEBROOT="${CONTENT_WEBROOT:-/var/www/localhost/htdocs}"
 ETAG_FILE="${CONTENT_ETAG_FILE:-/var/lib/fp2-server/content.etag}"
+# The URL the stored ETag came from. An ETag only means something for the URL
+# that sent it: after pulling from another URL (or the confd one changed),
+# the stored one must not turn the next fetch into a false 304.
+ETAG_URL_FILE="$ETAG_FILE.url"
 
 mkdir -p "$(dirname "$ETAG_FILE")"
 
@@ -42,7 +52,7 @@ trap cleanup EXIT
 # a half-up link or a stalled DNS lookup would hang the boot - the same class
 # of silent hang wlan0-hooks.sh exists to bound. On timeout curl exits
 # non-zero and this script fails loudly, leaving the last-good content.
-if [ -s "$ETAG_FILE" ]; then
+if [ -s "$ETAG_FILE" ] && [ "$(cat "$ETAG_URL_FILE" 2>/dev/null || true)" = "$CONTENT_URL" ]; then
 	http_code="$(curl -sSL --connect-timeout 15 --max-time 300 \
 		-w '%{http_code}' -o "$tmp_tar" -D "$tmp_headers" \
 		-H "If-None-Match: $(cat "$ETAG_FILE")" "$CONTENT_URL")"
@@ -68,6 +78,11 @@ case "$http_code" in
 	cp -a "$tmp_extract"/. "$WEBROOT"/
 	if [ -n "$new_etag" ]; then
 		printf '%s' "$new_etag" >"$ETAG_FILE"
+		printf '%s' "$CONTENT_URL" >"$ETAG_URL_FILE"
+	else
+		# No ETag for this content: keeping the old one would make the next
+		# fetch conditional on content that's no longer what's served.
+		rm -f "$ETAG_FILE" "$ETAG_URL_FILE"
 	fi
 	echo "content-sync: updated $WEBROOT from $CONTENT_URL (etag=${new_etag:-none})"
 	;;

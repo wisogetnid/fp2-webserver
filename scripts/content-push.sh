@@ -37,7 +37,11 @@ staging=\$(mktemp -d)
 trap \"rm -rf \$staging\" EXIT
 tar -xzf \"\$1\" -C \$staging
 find $webroot -mindepth 1 -delete
-cp -a \$staging/. $webroot/"
+cp -a \$staging/. $webroot/
+# The stored ETag described the content just replaced: drop it, so a later
+# content:pull fetches its URL again instead of answering 304 and leaving
+# this push in place.
+rm -f /var/lib/fp2-server/content.etag /var/lib/fp2-server/content.etag.url"
 # -t: sudo needs a terminal to ask for the password.
 ssh -t "$target" "sudo sh -c '$install_script' sh \"\$PWD/$remote_file\"; rc=\$?; rm -f $remote_file; exit \$rc"
 
