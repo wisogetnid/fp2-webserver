@@ -3,6 +3,20 @@ node = "lts"
 npm = "latest"
 python = "3.13"
 
+# fastboot for flash:lk2nd / flash:rootfs, pinned to 35.0.2. platform-tools
+# 37.0.3 (Homebrew, Nov 2026) sends `fetch:super` before every flash, which
+# lk2nd doesn't implement - the flash stalls forever on "Fetching super
+# (offset=0, size=100000)". Hit on real hardware, 2026-12-07. Don't bump
+# this without flashing the phone with the new version first.
+[tools."http:platform-tools"]
+version = "35.0.2"
+bin_path = "platform-tools"
+
+[tools."http:platform-tools".platforms]
+macos-arm64 = { url = "https://dl.google.com/android/repository/platform-tools_r{{version}}-darwin.zip" }
+macos-x64 = { url = "https://dl.google.com/android/repository/platform-tools_r{{version}}-darwin.zip" }
+linux-x64 = { url = "https://dl.google.com/android/repository/platform-tools_r{{version}}-linux.zip" }
+
 [tasks."skills:add"]
 description = "Download agent skills using addyosmani/agent-skills"
 run = "npx skills add addyosmani/agent-skills"
@@ -36,11 +50,11 @@ run = "bash ci/tests/run.sh"
 # `pmbootstrap flasher flash_lk2nd` and `flash_rootfs --partition userdata`
 # are exactly `fastboot flash boot lk2nd.img` and
 # `fastboot flash userdata fairphone-fp2.img` - nothing else. `fastboot`
-# itself (from `brew install android-platform-tools`) runs natively on
+# itself (pinned in [tools] above - not Homebrew's) runs natively on
 # macOS over USB, so pmbootstrap's Linux-only requirement never enters the
 # picture for the actual flash step.
 [tasks."flash:lk2nd"]
-description = "One-time: flash lk2nd (secondary bootloader) to a Fairphone 2. Needs `fastboot` (brew install android-platform-tools) and the device in fastboot mode (hold Volume Down while powering on; LED blinks blue). Skip if lk2nd is already installed. Usage: mise run flash:lk2nd [export_dir=export]"
+description = "One-time: flash lk2nd (secondary bootloader) to a Fairphone 2. Needs `mise install` (pinned fastboot) and the device in fastboot mode (hold Volume Down while powering on; LED blinks blue). Skip if lk2nd is already installed. Usage: mise run flash:lk2nd [export_dir=export]"
 usage = '''
 arg "<export_dir>" help="Directory holding the downloaded build artifact (lk2nd.img, fairphone-fp2.img, ...)" default="export"
 '''
@@ -56,7 +70,7 @@ fastboot flash boot "$img"
 '''
 
 [tasks."flash:rootfs"]
-description = "Flash the built fairphone-fp2 image to a Fairphone 2's userdata partition. Needs `fastboot` (brew install android-platform-tools) and the device in fastboot mode. Do NOT flash boot.img separately - see flash:lk2nd's own comment for why. Usage: mise run flash:rootfs [export_dir=export]"
+description = "Flash the built fairphone-fp2 image to a Fairphone 2's userdata partition. Needs `mise install` (pinned fastboot) and the device in fastboot mode. Do NOT flash boot.img separately - see flash:lk2nd's own comment for why. Usage: mise run flash:rootfs [export_dir=export]"
 usage = '''
 arg "<export_dir>" help="Directory holding the downloaded build artifact (fairphone-fp2.img, ...)" default="export"
 '''

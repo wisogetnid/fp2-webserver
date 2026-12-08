@@ -51,11 +51,16 @@ finishes, download its `fairphone-fp2-image` artifact and unzip it into
 `export/` at the repo root (the default directory the flash tasks below look
 in).
 
-Flashing needs `fastboot`, not `pmbootstrap` — install it once via:
+Flashing needs `fastboot`, not `pmbootstrap`. mise installs a pinned
+version (platform-tools 35.0.2, see `mise.toml`) and the flash tasks use it:
 
 ```bash
-brew install android-platform-tools
+mise install
 ```
+
+Don't flash with a newer Homebrew `fastboot`: 37.0.3 stalls forever on
+"Fetching super (offset=0, size=100000)" because lk2nd doesn't support the
+`fetch` command it sends first.
 
 `fastboot` runs natively on macOS over USB, so no Linux VM or Docker
 container is needed for this part, even though `pmbootstrap` itself only
